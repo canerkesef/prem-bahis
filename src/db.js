@@ -54,6 +54,37 @@ function ensureSchema() {
     await sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS eliminated boolean NOT NULL DEFAULT false`;
     // PREMİER LİG BOT: bot oyuncu bayragi (arayuzde rozet + gercek oyunculardan ayirt etmek icin).
     await sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS is_bot boolean NOT NULL DEFAULT false`;
+    // BAKİYE HAREKET KAYDI: her bakiye degisimini otomatik loglar (ne zaman, eski->yeni, delta).
+    // Bir Postgres trigger'i users.balance her degistiginde balance_log'a satir ekler; boylece
+    // bir oyuncunun/botun bakiyesine NE, NE ZAMAN dokundugu izlenebilir. Trigger kurulumu guvenli
+    // (try/catch): izin/surum sorunu olsa bile uygulamayi kirmaz.
+    try {
+      await sql.unsafe(`
+        CREATE TABLE IF NOT EXISTS balance_log (
+          id bigserial PRIMARY KEY,
+          user_id bigint NOT NULL,
+          old_balance numeric,
+          new_balance numeric,
+          delta numeric,
+          created_at timestamptz NOT NULL DEFAULT now()
+        );
+        CREATE INDEX IF NOT EXISTS idx_balance_log_user ON balance_log(user_id, created_at DESC);
+        CREATE OR REPLACE FUNCTION log_balance_change() RETURNS trigger AS $logbal$
+        BEGIN
+          IF NEW.balance IS DISTINCT FROM OLD.balance THEN
+            INSERT INTO balance_log(user_id, old_balance, new_balance, delta)
+            VALUES (NEW.id, OLD.balance, NEW.balance, NEW.balance - OLD.balance);
+          END IF;
+          RETURN NEW;
+        END;
+        $logbal$ LANGUAGE plpgsql;
+        DROP TRIGGER IF EXISTS trg_balance_log ON users;
+        CREATE TRIGGER trg_balance_log AFTER UPDATE OF balance ON users
+          FOR EACH ROW EXECUTE FUNCTION log_balance_change();
+      `);
+    } catch (e) {
+      console.error('[db] balance_log trigger kurulamadi (devam ediliyor):', e.message);
+    }
     // Ilk yari skoru (sonradan doldurulabilir). NULL => devre skoru henuz islenmedi.
     await sql`ALTER TABLE matches ADD COLUMN IF NOT EXISTS ht_home integer`;
     await sql`ALTER TABLE matches ADD COLUMN IF NOT EXISTS ht_away integer`;

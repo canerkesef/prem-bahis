@@ -630,7 +630,17 @@ app.get('/api/users/:id', requireAuth, async (req, res) => {
       { total: 0, won: 0, lost: 0, pending: 0 }
     );
     const pending = coupons.filter((c) => c.status === 'pending').reduce((s, c) => s + (Number(c.stake) || 0), 0);
-    res.json({ user: { id: Number(u.id), username: u.username, is_admin: !!u.is_admin, is_bot: !!u.is_bot, balance: Number(u.balance), pending, eliminated: !!u.eliminated, created_at: u.created_at }, coupons, stats });
+    // Bakiye hareket kaydi (son 50) — varsa. Tablo yoksa bos don (eski DB).
+    let balanceLog = [];
+    try {
+      const lg = await sql`SELECT old_balance, new_balance, delta, created_at
+        FROM balance_log WHERE user_id=${Number(u.id)} ORDER BY created_at DESC, id DESC LIMIT 50`;
+      balanceLog = lg.map((r) => ({
+        old: Number(r.old_balance), new: Number(r.new_balance),
+        delta: Number(r.delta), at: r.created_at,
+      }));
+    } catch (_) { balanceLog = []; }
+    res.json({ user: { id: Number(u.id), username: u.username, is_admin: !!u.is_admin, is_bot: !!u.is_bot, balance: Number(u.balance), pending, eliminated: !!u.eliminated, created_at: u.created_at }, coupons, stats, balanceLog });
   } catch (e) {
     res.status(500).json({ error: String(e.message || e) });
   }

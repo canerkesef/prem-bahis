@@ -1867,6 +1867,22 @@ async function renderUserDetail(uid) {
   const couponsHtml = coupons.length ? coupons.map(couponCard).join('') : '<div class="empty">Bu oyuncu henüz kupon yapmamış.</div>';
   const analizHtml = coupons.length ? `<div class="section-title">Analiz <small>${user.username}</small></div>` + analysisCards(coupons, gRes) : '';
 
+  // Bakiye hareket kaydı (admin görür) — her bakiye değişimi: ne zaman, delta, yeni bakiye.
+  const bl = Array.isArray(detail.balanceLog) ? detail.balanceLog : [];
+  const balanceLogHtml = (ME.is_admin) ? `
+    <div class="section-title">Bakiye Hareketleri ${bl.length ? `<small>son ${bl.length}</small>` : ''}</div>
+    <div class="card" style="padding:0;overflow:hidden">
+      ${bl.length ? bl.map((r) => {
+        const pos = Number(r.delta) >= 0;
+        const dt = new Date(r.at).toLocaleString('tr-TR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+        return `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid var(--line)">
+          <span style="color:var(--muted);font-size:12px;min-width:92px">${dt}</span>
+          <span style="font-weight:800;color:${pos ? 'var(--accent)' : 'var(--danger)'};white-space:nowrap">${pos ? '+' : '−'}${fmtTL(Math.abs(Number(r.delta)))}</span>
+          <span style="font-size:12px;color:var(--muted);white-space:nowrap">→ ${fmtTL(Number(r.new))}</span>
+        </div>`;
+      }).join('') : '<div style="padding:14px;color:var(--muted);font-size:13px">Henüz kayıt yok. Bu kayıt yeni eklendi; bundan sonraki her bakiye değişimi burada görünecek.</div>'}
+    </div>` : '';
+
   const adminHtml = ME.is_admin ? `
     <div class="card">
       <h3>⚙️ Admin İşlemleri</h3>
@@ -1896,6 +1912,7 @@ async function renderUserDetail(uid) {
       </div>
     </div>
     ${adminHtml}
+    ${balanceLogHtml}
     ${analizHtml}
     <div class="section-title">Kuponları</div>
     ${couponsHtml}`;
