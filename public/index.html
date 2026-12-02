@@ -116,6 +116,9 @@ input{font-family:inherit}
 .odd-btn .k{display:block;color:var(--muted);font-size:11px;margin-bottom:3px}
 .odd-btn .v{font-weight:800;font-size:15px;color:var(--pri)}
 .odd-btn.disabled{opacity:.4;pointer-events:none}
+.odd-btn .p{display:block;margin-top:3px;font-size:12px;font-weight:700;line-height:1;color:var(--muted)}
+.odd-btn.fav{background:#f1eaf8;border-color:var(--pri)}
+.odd-btn.fav .p{color:var(--pri)}
 
 /* ---------- Kupon / listeler ---------- */
 .coupon{background:var(--card);border:1px solid var(--line);border-left:4px solid var(--muted);border-radius:10px;padding:12px 14px;margin-bottom:10px;box-shadow:var(--shadow)}
@@ -464,7 +467,11 @@ input{font-family:inherit}
 .match-lite .fixture{position:relative}
 .chev{color:var(--muted);font-size:26px;line-height:1;margin-left:4px;font-weight:400}
 .lite-ms{display:flex;align-items:center;gap:8px;margin-top:12px;flex-wrap:wrap}
-.ms-pill{display:flex;align-items:center;gap:8px;background:var(--soft);border:1px solid var(--line);border-radius:9px;padding:7px 12px;font-weight:800;font-size:14px;color:var(--pri)}
+.ms-pill{display:flex;flex-direction:column;align-items:center;gap:3px;background:var(--soft);border:1px solid var(--line);border-radius:9px;padding:6px 12px;font-weight:800;font-size:14px;color:var(--pri)}
+.ms-pill .mp-row{display:flex;align-items:center;gap:8px}
+.ms-pill .mp{font-size:12px;font-weight:700;line-height:1;color:var(--muted)}
+.ms-pill.fav{background:#f1eaf8;border-color:var(--pri)}
+.ms-pill.fav .mp{color:var(--pri)}
 .ms-pill i{color:var(--muted);font-style:normal;font-weight:600;font-size:12px}
 .ms-more{margin-left:auto;color:var(--pri2);font-size:12.5px;font-weight:700;white-space:nowrap}
 
@@ -1154,10 +1161,30 @@ function rulesCard() {
   return `<details class="rules-card"><summary class="rules-head">📋 Oyun Kuralları</summary>${body}</details>`;
 }
 
-function oddBtn(mid, market, sel, label, odd) {
+// Oranlardan olasılık (%): 1/oran alınır, toplama bölünüp normalize edilir (bahis şirketi marjı çıkar).
+// Tam sayıya "en büyük kalan" yöntemiyle yuvarlanır, toplam hedefe (varsayılan 100) tam eşit olur.
+// Herhangi bir oran eksikse null döner (yarım pazarda yüzde göstermeyiz).
+function oranOlasilik(odds, total) {
+  total = total || 100;
+  if (!odds.length || odds.some((o) => !(Number(o) > 1))) return null;
+  const raw = odds.map((o) => 1 / Number(o));
+  const sum = raw.reduce((a, b) => a + b, 0);
+  const exact = raw.map((r) => (r / sum) * total);
+  const base = exact.map(Math.floor);
+  let left = total - base.reduce((a, b) => a + b, 0);
+  exact
+    .map((v, i) => ({ i, r: v - Math.floor(v) }))
+    .sort((a, b) => b.r - a.r)
+    .forEach((x) => { if (left > 0) { base[x.i]++; left--; } });
+  return base;
+}
+function yuzdeEtiket(p) { return p === 0 ? '<%1' : '%' + p; }
+
+function oddBtn(mid, market, sel, label, odd, pct, fav) {
   const disabled = odd ? '' : 'disabled';
-  return `<div class="odd-btn ${disabled}" data-mid="${mid}" data-market="${market}" data-sel="${sel}">
-    <span class="k">${label}</span><span class="v">${odd ? Number(odd).toFixed(2) : '-'}</span></div>`;
+  const pTxt = pct === null || pct === undefined ? '' : `<span class="p">${yuzdeEtiket(pct)}</span>`;
+  return `<div class="odd-btn ${disabled}${fav ? ' fav' : ''}" data-mid="${mid}" data-market="${market}" data-sel="${sel}">
+    <span class="k">${label}</span><span class="v">${odd ? Number(odd).toFixed(2) : '-'}</span>${pTxt}</div>`;
 }
 
 // Bultende kompakt mac satiri. Mac basladiysa oranlar yerine CANLI rozeti.
@@ -1203,9 +1230,13 @@ function matchCard(m) {
     ${reportBadge}
     ${fixture}
     <div class="lite-ms">
-      <span class="ms-pill"><i>1</i>${oneline(ms['1'])}</span>
-      <span class="ms-pill"><i>X</i>${oneline(ms.X)}</span>
-      <span class="ms-pill"><i>2</i>${oneline(ms['2'])}</span>
+      ${(() => {
+        const pr = oranOlasilik([ms['1'], ms.X, ms['2']]);
+        const mx = pr ? Math.max(...pr) : 0;
+        return [['1', ms['1']], ['X', ms.X], ['2', ms['2']]].map(([lab, v], i) =>
+          `<span class="ms-pill${pr && pr[i] === mx ? ' fav' : ''}"><span class="mp-row"><i>${lab}</i>${oneline(v)}</span>${pr ? `<span class="mp">${yuzdeEtiket(pr[i])}</span>` : ''}</span>`
+        ).join('');
+      })()}
       <span class="ms-more">Tüm oranlar ›</span>
     </div>
   </div>`;
@@ -1220,7 +1251,10 @@ function marketsHtml(m) {
         const mo = o[mk.key] || {};
         // Bu maçta bu pazar için hiç oran yoksa (ör. eski maç, henüz güncellenmedi) gösterme.
         if (!Object.values(mo).some((v) => v)) return '';
-        const btns = mk.sels.map(([sel, lab]) => oddBtn(m.id, mk.key, sel, lab, mo[sel])).join('');
+        // Çifte şans her sonucu iki kez kapsar, bu yüzden toplam 200 kabul edilir; diğer pazarlar 100.
+        const pr = oranOlasilik(mk.sels.map(([sel]) => mo[sel]), mk.key === 'dc' ? 200 : 100);
+        const mx = pr ? Math.max(...pr) : 0;
+        const btns = mk.sels.map(([sel, lab], i) => oddBtn(m.id, mk.key, sel, lab, mo[sel], pr ? pr[i] : null, !!pr && pr[i] === mx)).join('');
         return `<div class="market"><div class="market-label">${mk.label}</div><div class="odds-row c${mk.cols}">${btns}</div></div>`;
       })
       .join('');
