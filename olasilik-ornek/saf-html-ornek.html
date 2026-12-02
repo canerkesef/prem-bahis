@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Oran olasılık örneği</title>
+<style>
+  body { font-family: -apple-system, system-ui, sans-serif; background:#f0eef6; margin:0; padding:16px; }
+  .kart { background:#fff; border-radius:16px; padding:16px; max-width:420px; margin:0 auto; }
+  .oran-satiri__butonlar { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; }
+  .oran-btn { display:flex; flex-direction:column; align-items:center; padding:8px 4px; border:1px solid rgba(0,0,0,.08); border-radius:10px; background:#f6f4fa; font:inherit; }
+  .oran-btn__etiket { font-size:12px; color:#77758a; }
+  .oran-btn__oran { font-size:16px; font-weight:600; color:#2a1745; }
+  .oran-btn__yuzde { font-size:12px; font-weight:600; margin-top:3px; color:#77758a; }
+  .oran-btn--favori { background:#efe8fa; border-color:#4b2a7b; }
+  .oran-btn--favori .oran-btn__yuzde { color:#4b2a7b; }
+  .oran-bar { display:flex; gap:2px; height:6px; margin-top:10px; border-radius:3px; overflow:hidden; }
+  .oran-satiri__not { margin-top:6px; font-size:11px; color:#8a889a; }
+</style>
+</head>
+<body>
+<div class="kart"><div id="oranlar"></div></div>
+
+<script>
+// Saf JavaScript sürümü (React kullanmıyorsan)
+function olasiliklar(oranlar) {
+  const ham = oranlar.map(o => 1 / o);
+  const toplam = ham.reduce((a, b) => a + b, 0);
+  const yuzde = ham.map(h => h / toplam * 100);
+  const taban = yuzde.map(Math.floor);
+  let eksik = 100 - taban.reduce((a, b) => a + b, 0);
+  yuzde.map((y, i) => ({ i, k: y - Math.floor(y) }))
+       .sort((a, b) => b.k - a.k)
+       .forEach(s => { if (eksik > 0) { taban[s.i]++; eksik--; } });
+  return taban;
+}
+
+function oranSatiriHtml(ev, x, dep) {
+  const [p1, px, p2] = olasiliklar([ev, x, dep]);
+  const max = Math.max(p1, px, p2);
+  const btn = (k, o, p) => `
+    <button class="oran-btn ${p === max ? 'oran-btn--favori' : ''}">
+      <span class="oran-btn__etiket">${k}</span>
+      <span class="oran-btn__oran">${o.toFixed(2)}</span>
+      <span class="oran-btn__yuzde">%${p}</span>
+    </button>`;
+  return `
+    <div class="oran-satiri__butonlar">${btn('1', ev, p1)}${btn('X', x, px)}${btn('2', dep, p2)}</div>
+    <div class="oran-bar">
+      <span style="width:${p1}%;background:#7f77dd"></span>
+      <span style="width:${px}%;background:#b4b2a9"></span>
+      <span style="width:${p2}%;background:#d85a30"></span>
+    </div>
+    <div class="oran-satiri__not">Oranlardan türetilen olasılık</div>`;
+}
+
+document.getElementById('oranlar').innerHTML = oranSatiriHtml(2.52, 3.61, 2.52);
+</script>
+</body>
+</html>

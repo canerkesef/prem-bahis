@@ -1,0 +1,88 @@
+/* Renkleri kendi temana göre değiştir: sadece aşağıdaki 4 değişken yeterli */
+.oran-satiri {
+  --oran-vurgu: #4b2a7b;          /* favori butonun yazı/çerçeve rengi */
+  --oran-vurgu-zemin: #efe8fa;    /* favori butonun zemini */
+  --oran-bar-1: #7f77dd;
+  --oran-bar-x: #b4b2a9;
+  --oran-bar-2: #d85a30;
+}
+
+.oran-satiri__butonlar {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.oran-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  padding: 8px 4px;
+  border: 1px solid rgba(0, 0, 0, 0.08);
+  border-radius: 10px;
+  background: #f6f4fa;
+  font: inherit;
+  cursor: pointer;
+}
+
+.oran-btn__etiket {
+  font-size: 12px;
+  color: #77758a;
+  line-height: 1.2;
+}
+
+.oran-btn__oran {
+  font-size: 16px;
+  font-weight: 600;
+  color: #2a1745;
+  line-height: 1.2;
+}
+
+/* Yüzde: küçük ama okunur (11-12px altına inme) */
+.oran-btn__yuzde {
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  margin-top: 3px;
+  color: #77758a;
+}
+
+.oran-btn--favori {
+  background: var(--oran-vurgu-zemin);
+  border-color: var(--oran-vurgu);
+}
+
+.oran-btn--favori .oran-btn__yuzde {
+  color: var(--oran-vurgu);
+}
+
+.oran-btn--secili {
+  background: var(--oran-vurgu);
+  border-color: var(--oran-vurgu);
+}
+
+.oran-btn--secili .oran-btn__etiket,
+.oran-btn--secili .oran-btn__oran,
+.oran-btn--secili .oran-btn__yuzde {
+  color: #fff;
+}
+
+.oran-bar {
+  display: flex;
+  gap: 2px;
+  height: 6px;
+  margin-top: 10px;
+  border-radius: 3px;
+  overflow: hidden;
+}
+
+.oran-bar__1 { background: var(--oran-bar-1); }
+.oran-bar__x { background: var(--oran-bar-x); }
+.oran-bar__2 { background: var(--oran-bar-2); }
+
+.oran-satiri__not {
+  margin-top: 6px;
+  font-size: 11px;
+  color: #8a889a;
+}
