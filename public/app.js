@@ -453,7 +453,7 @@ function rulesCard() {
       `Kupon oynanmayan ve oynamaya kapatılmış <b>her maç için</b> hesaptan <b>${pen} ASCU</b> düşülür.`,
       `Maç başladıktan sonra o maça bahis oynanamaz (bahis maç başlangıç saniyesinde kapanır).`,
       `Eksi bakiyeye düşülemez; kupon için yeterli bakiye şartı aranır.`,
-      `Bakiyesi <b>${min} ASCU</b>'nun altına düşen ve bekleyen kuponu olmayan oyuncunun hesabı <b>"Kaybetti"</b> olarak güncellenir.`,
+      `Bakiyesi <b>${min} ASCU</b>'nun altına düşen ve bekleyen kuponu olmayan oyuncunun hesabı <b>"Kaybetti"</b> olarak güncellenir. Bu rozet, bakiyesi sonradan düzelse bile lig sıfırlanana kadar kalır.`,
       `Kupon oynandıktan sonra iptal veya değişiklik yapılamaz.`,
     ]],
     ['Maç Sonucu Kuralları', [
@@ -1132,7 +1132,7 @@ function statLegend() {
 
 function championCard(u, leaderDays) {
   const you = u.id === ME.id ? '<span class="you-badge">SEN</span>' : '';
-  const elim = u.eliminated ? '<span class="elim-tag">Kaybetti</span>' : '';
+  const elim = u.lost_badge ? '<span class="elim-tag">Kaybetti</span>' : '';
   const days = Number(leaderDays) || 0;
   const total = Number(u.leader_total_days) || 0;
   const daysTxt = days >= 1 ? `🔥 ${days} gündür lider` : 'bugün lider oldu';
@@ -1155,7 +1155,7 @@ function playerRow(u, rank, leadBal) {
   const gap = Math.round(leadBal - bal);
   const medal = rank === 2 ? 'silver' : rank === 3 ? 'bronze' : '';
   const you = u.id === ME.id ? ' <span class="you-tag">(sen)</span>' : '';
-  const elim = u.eliminated ? '<span class="elim-tag">Kaybetti</span>' : '';
+  const elim = u.lost_badge ? '<span class="elim-tag">Kaybetti</span>' : '';
   return `<div class="prow${u.eliminated ? ' user-elim' : ''}${u.id === ME.id ? ' prow-you' : ''}" data-uid="${u.id}">
     <div class="prow-top">
       <div class="prow-left">
@@ -1227,7 +1227,7 @@ async function renderUserDetail(uid) {
   el.innerHTML = `
     <button class="btn-ghost" id="back-btn" style="margin-bottom:14px">← Oyuncular</button>
     <div class="card">
-      <h3>${user.username}${user.is_bot ? '<span class="bot-tag">🤖 BOT</span>' : ''}${user.is_admin ? '<span class="admin-tag">admin</span>' : ''}${user.eliminated ? '<span class="elim-tag">Kaybetti</span>' : ''}</h3>
+      <h3>${user.username}${user.is_bot ? '<span class="bot-tag">🤖 BOT</span>' : ''}${user.is_admin ? '<span class="admin-tag">admin</span>' : ''}${user.lost_badge ? '<span class="elim-tag">Kaybetti</span>' : ''}</h3>
       <div class="coupon-meta" style="margin:0">
         <span>Bakiye: <b style="color:var(--gold)">${fmtTL(user.balance)}</b></span>
         ${Number(user.pending) > 0 ? `<span>Kuponda: <b>${fmtTL(user.pending)}</b></span>` : ''}

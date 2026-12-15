@@ -564,7 +564,7 @@ app.get('/api/users', requireAuth, async (req, res) => {
     }
 
     // 2) Oyuncular (guncel leader_ms + last_ms ile).
-    const rows = await sql`SELECT id, username, is_admin, is_bot, balance, eliminated, COALESCE(leader_ms,0) AS leader_ms, COALESCE(last_ms,0) AS last_ms, COALESCE((SELECT SUM(stake) FROM coupons c WHERE c.user_id=users.id AND c.status='pending'),0) AS pending FROM users WHERE status='approved' ORDER BY balance DESC`;
+    const rows = await sql`SELECT id, username, is_admin, is_bot, balance, eliminated, lost_badge, COALESCE(leader_ms,0) AS leader_ms, COALESCE(last_ms,0) AS last_ms, COALESCE((SELECT SUM(stake) FROM coupons c WHERE c.user_id=users.id AND c.status='pending'),0) AS pending FROM users WHERE status='approved' ORDER BY balance DESC`;
 
     // Kupon istatistikleri (kazanan/kaybeden/bekleyen + tutturulan toplam oran).
     const stats = await sql`
@@ -597,7 +597,7 @@ app.get('/api/users', requireAuth, async (req, res) => {
       const totalLastDays = Math.floor((Number(u.last_ms) + ongoingLast) / 86400000);
       return {
         id, username: u.username, is_admin: !!u.is_admin, is_bot: !!u.is_bot,
-        balance: Number(u.balance), eliminated: !!u.eliminated,
+        balance: Number(u.balance), eliminated: !!u.eliminated, lost_badge: !!(u.lost_badge || u.eliminated),
         pending_stake: Number(u.pending) || 0,
         won: Number(s.won || 0), lost: Number(s.lost || 0), pending: Number(s.pending || 0),
         won_odds: Math.round(Number(s.won_odds || 0) * 100) / 100,
@@ -615,7 +615,7 @@ app.get('/api/users', requireAuth, async (req, res) => {
 
 app.get('/api/users/:id', requireAuth, async (req, res) => {
   try {
-    const rows = await sql`SELECT id, username, is_admin, is_bot, balance, eliminated, created_at FROM users WHERE id=${Number(req.params.id)} AND status='approved'`;
+    const rows = await sql`SELECT id, username, is_admin, is_bot, balance, eliminated, lost_badge, created_at FROM users WHERE id=${Number(req.params.id)} AND status='approved'`;
     const u = rows[0];
     if (!u) return res.status(404).json({ error: 'Kullanici bulunamadi.' });
     const coupons = (await sql`SELECT * FROM coupons WHERE user_id=${Number(u.id)} ORDER BY commence_time DESC, created_at DESC`).map(couponOut);
@@ -640,7 +640,7 @@ app.get('/api/users/:id', requireAuth, async (req, res) => {
         delta: Number(r.delta), at: r.created_at,
       }));
     } catch (_) { balanceLog = []; }
-    res.json({ user: { id: Number(u.id), username: u.username, is_admin: !!u.is_admin, is_bot: !!u.is_bot, balance: Number(u.balance), pending, eliminated: !!u.eliminated, created_at: u.created_at }, coupons, stats, balanceLog });
+    res.json({ user: { id: Number(u.id), username: u.username, is_admin: !!u.is_admin, is_bot: !!u.is_bot, balance: Number(u.balance), pending, eliminated: !!u.eliminated, lost_badge: !!(u.lost_badge || u.eliminated), created_at: u.created_at }, coupons, stats, balanceLog });
   } catch (e) {
     res.status(500).json({ error: String(e.message || e) });
   }
@@ -669,7 +669,8 @@ app.post('/api/admin/users/:id/balance', requireAdmin, async (req, res) => {
     const balance = Number(req.body.balance);
     if (!Number.isFinite(balance) || balance < 0) return res.status(400).json({ error: 'Gecersiz bakiye.' });
     await sql`UPDATE users SET balance=${balance} WHERE id=${Number(req.params.id)}`;
-    // Bakiye yeterliyse elenme bayragini kaldir.
+    // Bakiye yeterliyse elenme bayragini kaldir (oyuncu yine kupon yapabilir).
+    // "Kaybetti" rozeti (lost_badge) bilerek KALIR; yalnizca lig sifirlaninca silinir.
     await sql`UPDATE users SET eliminated=false WHERE id=${Number(req.params.id)} AND balance >= ${MIN_STAKE}`;
     res.json({ ok: true });
   } catch (e) { res.status(500).json({ error: String(e.message || e) }); }
@@ -701,7 +702,7 @@ app.post('/api/admin/reset', requireAdmin, async (req, res) => {
     const alsoMatches = req.body && req.body.matches === true;
     await sql.begin(async (tx) => {
       await tx`DELETE FROM coupons`;
-      await tx`UPDATE users SET balance = ${START_BALANCE}, eliminated = false, leader_ms = 0, last_ms = 0`;
+      await tx`UPDATE users SET balance = ${START_BALANCE}, eliminated = false, lost_badge = false, leader_ms = 0, last_ms = 0`;
       await tx`UPDATE app_state SET leader_id = NULL, leader_since = NULL, last_id = NULL, last_since = NULL WHERE id=1`;
       if (alsoMatches) {
         await tx`UPDATE matches SET status='open', home_score=NULL, away_score=NULL, ht_home=NULL, ht_away=NULL WHERE status IN ('settled','void')`;

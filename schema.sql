@@ -12,6 +12,7 @@ create table if not exists users (
   status        text not null default 'pending',   -- pending | approved | rejected
   balance       numeric not null default 0,
   eliminated    boolean not null default false,     -- KURAL 13: bakiye yetersiz -> "Kaybetti"
+  lost_badge    boolean not null default false,     -- Bir kez elendiyse kalici "Kaybetti" rozeti (lig sifirlanana kadar)
   created_at    timestamptz not null default now()
 );
 

@@ -277,6 +277,8 @@ async function botSync(opts = {}) {
       (u.balance < ${MIN_STAKE} AND NOT EXISTS (
         SELECT 1 FROM coupons c WHERE c.user_id=u.id AND c.status='pending'))
     WHERE u.id=${bot.id}`;
+  // Kalıcı "Kaybetti" rozeti (admin ligi sıfırlayana kadar kalır).
+  await sql`UPDATE users SET lost_badge=true WHERE id=${bot.id} AND eliminated=true AND lost_badge=false`;
   // Teşhis: raporu olan maç sayısı + botun toplam kupon/bakiye durumu.
   const [rc] = await sql`SELECT COUNT(*)::int AS n FROM matches WHERE report IS NOT NULL`;
   const [bc] = await sql`SELECT COUNT(*)::int AS n FROM coupons WHERE user_id=${bot.id}`;

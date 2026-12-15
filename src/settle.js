@@ -16,6 +16,8 @@ async function recomputeEliminations(tx) {
       (u.balance < ${MIN_STAKE} AND NOT EXISTS (
         SELECT 1 FROM coupons c WHERE c.user_id = u.id AND c.status = 'pending'))
     WHERE u.status = 'approved'`;
+  // Bir kez elenen oyuncunun "Kaybetti" rozeti, admin ligi sifirlayana kadar kalir.
+  await tx`UPDATE users SET lost_badge = true WHERE eliminated = true AND lost_badge = false`;
 }
 
 // İY/MS (ilk yari / mac sonu kombinasyonu): HEM devre HEM mac sonu sonucu tutmali.

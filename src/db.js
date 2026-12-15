@@ -45,6 +45,43 @@ function ensureAdmin() {
   return adminReady;
 }
 
+// TEK SEFERLIK: kalici rozet eklenmeden ONCE elenmis oyunculari isaretler.
+//  1) Su an elenmis olanlar.
+//  2) Elenip sonradan bakiyesi duzeltilenler: bakiye hareket kaydi + kuponlardan bulunur. Bir anda
+//     bakiye < MIN_STAKE ve bekleyen kupon yoksa oyuncu o anda elenmistir (KURAL 13).
+//     Yalnizca bu sezona bakilir: lig sifirlaninca kuponlar silindigi icin ilk kupon = sezon basi.
+async function backfillLostBadge() {
+  const minStake = Number(process.env.MIN_STAKE || 50);
+  try {
+    await sql`ALTER TABLE app_state ADD COLUMN IF NOT EXISTS lost_badge_backfilled boolean NOT NULL DEFAULT false`;
+    await sql.begin(async (tx) => {
+      const [st] = await tx`SELECT lost_badge_backfilled FROM app_state WHERE id=1 FOR UPDATE`;
+      if (!st || st.lost_badge_backfilled) return;
+      await tx`UPDATE users SET lost_badge=true WHERE eliminated=true`;
+      await tx`
+        WITH season AS (SELECT MIN(created_at) AS t0 FROM coupons),
+        moments AS (
+          SELECT user_id, created_at AS t FROM balance_log WHERE delta < 0
+          UNION
+          SELECT user_id, settled_at AS t FROM coupons WHERE settled_at IS NOT NULL
+        )
+        UPDATE users u SET lost_badge=true
+        WHERE u.status='approved' AND COALESCE(u.is_bot, false)=false AND EXISTS (
+          SELECT 1 FROM moments mo, season s
+          WHERE mo.user_id=u.id AND mo.t >= s.t0
+            AND (SELECT b.new_balance FROM balance_log b
+                 WHERE b.user_id=u.id AND b.created_at <= mo.t
+                 ORDER BY b.created_at DESC, b.id DESC LIMIT 1) < ${minStake}
+            AND NOT EXISTS (SELECT 1 FROM coupons c
+                 WHERE c.user_id=u.id AND c.created_at <= mo.t
+                   AND (c.settled_at IS NULL OR c.settled_at > mo.t)))`;
+      await tx`UPDATE app_state SET lost_badge_backfilled=true WHERE id=1`;
+    });
+  } catch (e) {
+    console.error('[db] gecmis Kaybetti rozetleri islenemedi (devam ediliyor):', e.message);
+  }
+}
+
 // Sema guncellemeleri (var olan Supabase veritabanina otomatik uygulanir).
 // KURAL 13 icin: elenmis (Kaybetti) oyuncu bayragi.
 let schemaReady = null;
@@ -52,6 +89,10 @@ function ensureSchema() {
   if (schemaReady) return schemaReady;
   schemaReady = (async () => {
     await sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS eliminated boolean NOT NULL DEFAULT false`;
+    // KALICI "Kaybetti" ROZETI: oyuncu bir kez elendiyse true olur; bakiyesi sonradan duzelse bile
+    // (admin bakiye duzenleme, iade vb.) kalir. Yalnizca admin ligi sifirlayinca (/api/admin/reset) silinir.
+    // Kupon yapma engeli bu alana DEGIL, guncel durumu gosteren "eliminated" alanina baglidir.
+    await sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS lost_badge boolean NOT NULL DEFAULT false`;
     // PREMİER LİG BOT: bot oyuncu bayragi (arayuzde rozet + gercek oyunculardan ayirt etmek icin).
     await sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS is_bot boolean NOT NULL DEFAULT false`;
     // BAKİYE HAREKET KAYDI: her bakiye degisimini otomatik loglar (ne zaman, eski->yeni, delta).
@@ -124,6 +165,7 @@ function ensureSchema() {
         await tx`UPDATE app_state SET stake_reverted=true WHERE id=1`;
       }
     });
+    await backfillLostBadge();
   })().catch((e) => {
     schemaReady = null;
     throw e;
