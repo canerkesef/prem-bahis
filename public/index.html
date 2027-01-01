@@ -2141,12 +2141,12 @@ function championsHtml(seasons) {
   const list = seasons.map((x) => `<div class="hof-row" ${x.champion_id ? `data-uid="${x.champion_id}"` : ''}>
       <span class="hof-no">${x.season_no}. Sezon</span>
       <span class="hof-name">🏆 ${x.champion_name || '—'}</span>
-      <span class="hof-bal">${x.champion_balance ? fmtTL(x.champion_balance) : ''}</span></div>`).join('');
+      </div>`).join('');
   return `<div class="last-champ" ${s.champion_id ? `data-uid="${s.champion_id}"` : ''}>
       <div class="lc-cup">🏆</div>
       <div class="lc-txt"><small>Son Şampiyon · ${s.season_no}. Sezon</small>
         <b>${s.champion_name || '—'}</b>
-        <span>${s.champion_balance ? fmtTL(s.champion_balance) + ' ile' : ''} sezonu zirvede bitirdi · ${date}</span></div>
+        <span>Sezonu zirvede bitirdi · ${date}</span></div>
     </div>
     ${seasons.length > 1 ? `<div class="hof"><div class="hof-title">Şampiyonlar</div>${list}</div>` : ''}`;
 }
