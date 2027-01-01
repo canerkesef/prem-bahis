@@ -16,7 +16,8 @@ const roulette = require('../src/roulette');
 
 const app = express();
 const SECRET = process.env.SESSION_SECRET || 'lutfen-bu-anahtari-degistir';
-const START_BALANCE = Number(process.env.START_BALANCE || 12500);
+// Baslangic bakiyesi SABIT 12.500 ASCU (Vercel'deki eski START_BALANCE=1000 ayari artik kullanilmaz).
+const START_BALANCE = 12500;
 // KURAL 1: Her maca en az bu kadar ASCU ile kupon yapilabilir.
 const MIN_STAKE = Number(process.env.MIN_STAKE || 50);
 // KURAL 2: Turnuva bu tarihte biter; bu andan sonra yeni kupon yapilamaz.

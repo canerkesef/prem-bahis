@@ -28,7 +28,7 @@ function ensureAdmin() {
   adminReady = (async () => {
     const username = process.env.ADMIN_USERNAME || 'admin';
     const password = process.env.ADMIN_PASSWORD || 'admin1234';
-    const startBalance = Number(process.env.START_BALANCE || 12500);
+    const startBalance = 12500;
     const rows = await sql`SELECT id FROM users WHERE username = ${username}`;
     if (rows.length === 0) {
       const hash = bcrypt.hashSync(password, 10);
@@ -170,6 +170,21 @@ function ensureSchema() {
     await sql`ALTER TABLE app_state ADD COLUMN IF NOT EXISTS season_no int NOT NULL DEFAULT 1`;
     await sql`ALTER TABLE app_state ADD COLUMN IF NOT EXISTS season_end timestamptz`;
     await sql`ALTER TABLE app_state ADD COLUMN IF NOT EXISTS season_started timestamptz`;
+    // TEK SEFERLIK DUZELTME: 2. sezon eski START_BALANCE=1000 ayariyla baslatildiysa herkesin bakiyesine
+    // aradaki farki (12.500 - 1.000) ekler. Kuponlar ve sonradan olan kazanc/kayiplar korunur.
+    // Sezon henuz sifirlanmadiysa (season_no=1) bir sey yapmaz; sonraki sifirlama zaten 12.500 verir.
+    await sql`ALTER TABLE app_state ADD COLUMN IF NOT EXISTS start_fix_done boolean NOT NULL DEFAULT false`;
+    await sql.begin(async (tx) => {
+      const [st] = await tx`SELECT season_no, start_fix_done FROM app_state WHERE id=1 FOR UPDATE`;
+      if (!st || st.start_fix_done) return;
+      const oldStart = Number(process.env.START_BALANCE || 12500);
+      const add = 12500 - oldStart;
+      if (Number(st.season_no) >= 2 && add > 0) {
+        await tx`UPDATE users SET balance = balance + ${add} WHERE status IN ('approved','pending') AND COALESCE(is_bot,false)=false`;
+        await tx`UPDATE users SET eliminated = false WHERE eliminated = true AND balance >= 50`;
+      }
+      await tx`UPDATE app_state SET start_fix_done=true WHERE id=1`;
+    });
     await sql`CREATE TABLE IF NOT EXISTS seasons (
       id bigserial PRIMARY KEY,
       season_no int NOT NULL,

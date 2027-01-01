@@ -30,7 +30,8 @@ const BOT_NAME = process.env.BOT_NAME || 'PREMİER LİG BOT';
 const BOT_STAKE = Number(process.env.BOT_STAKE || 100);
 const MIN_STAKE = Number(process.env.MIN_STAKE || 50);
 // Gerçek oyuncularla aynı başlangıç bakiyesi (env yoksa 12500).
-const START_BALANCE = Number(process.env.START_BALANCE || 12500);
+// Baslangic bakiyesi SABIT 12.500 ASCU (Vercel'deki eski START_BALANCE=1000 ayari artik kullanilmaz).
+const START_BALANCE = 12500;
 
 function num(x) { const n = Number(x); return Number.isFinite(n) && n > 0 ? n : null; }
 
