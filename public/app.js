@@ -393,20 +393,28 @@ function rlPayout(k, v, n) {
 }
 let RL_TOKEN = 0;
 
-function rlWheelSvg() {
+// Cark iki katman: sabit kasnak (SVG) + donen rotor. Rotor bir kez resme cevrilir ve yalnizca
+// resim dondurulur (ekran karti yapar). Onceden her karede tum SVG yeniden ciziliyordu; iPhone'da
+// bu takilma/donma yapiyordu.
+function rlRimSvg() {
+  const dia = [0,1,2,3,4,5,6,7].map((k) => { const a = k * 45 + 22.5, [x, y] = rlPt(a, 85.5); return `<rect x="${x - 1.6}" y="${y - 2.6}" width="3.2" height="5.2" fill="#e8c96a" transform="rotate(${a} ${x} ${y})"/>`; }).join('');
+  return `<circle cx="100" cy="100" r="99.5" fill="#2e1a0c"/><circle cx="100" cy="100" r="96" fill="#7a4a22"/>
+    <circle cx="100" cy="100" r="93" fill="none" stroke="#9a6233" stroke-width="2"/><circle cx="100" cy="100" r="82" fill="#3b2212"/>${dia}`;
+}
+let RL_ROTOR_URL = null;
+function rlRotorUrl() {
+  if (RL_ROTOR_URL) return RL_ROTOR_URL;
   const ring = (i, R, r) => {
     const a0 = i * RL_SEG - RL_SEG / 2, a1 = i * RL_SEG + RL_SEG / 2;
     const [x0, y0] = rlPt(a0, R), [x1, y1] = rlPt(a1, R), [x2, y2] = rlPt(a1, r), [x3, y3] = rlPt(a0, r);
     return `M${x0} ${y0}A${R} ${R} 0 0 1 ${x1} ${y1}L${x2} ${y2}A${r} ${r} 0 0 0 ${x3} ${y3}Z`;
   };
-  const dia = [0,1,2,3,4,5,6,7].map((k) => { const a = k * 45 + 22.5, [x, y] = rlPt(a, 85.5); return `<rect x="${x - 1.6}" y="${y - 2.6}" width="3.2" height="5.2" fill="#e8c96a" transform="rotate(${a} ${x} ${y})"/>`; }).join('');
-  return `<circle cx="100" cy="100" r="99.5" fill="#2e1a0c"/><circle cx="100" cy="100" r="96" fill="#7a4a22"/>
-    <circle cx="100" cy="100" r="93" fill="none" stroke="#9a6233" stroke-width="2"/><circle cx="100" cy="100" r="82" fill="#3b2212"/>${dia}
-    <g id="rl-wheel">${RL_ORDER.map((n, i) => `<path d="${ring(i, 81, 69)}" fill="${rlHex(n)}" stroke="#d8c38a" stroke-width=".5"/><path d="${ring(i, 69, 59)}" fill="${rlHex(n)}" opacity=".78" stroke="#d8c38a" stroke-width=".9"/><text x="100" y="27.6" fill="#fff" font-size="6.6" font-weight="700" text-anchor="middle" transform="rotate(${i * RL_SEG} 100 100)">${n}</text>`).join('')}
-    <circle cx="100" cy="100" r="59" fill="#4a2a63"/><circle cx="100" cy="100" r="44" fill="#3d195b" stroke="#d8c38a" stroke-width="1.5"/>
-    ${[0,1,2,3].map((k) => `<rect x="98" y="66" width="4" height="68" rx="2" fill="#d8c38a" transform="rotate(${k * 45} 100 100)"/>`).join('')}
-    <circle cx="100" cy="100" r="8" fill="#e8c96a"/></g>
-    <circle id="rl-ball" r="3.5" cx="-10" cy="-10" fill="#fdfdfd" stroke="#8d8d8d" stroke-width=".7"/>`;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="18 18 164 164" width="656" height="656">` +
+    RL_ORDER.map((n, i) => `<path d="${ring(i, 81, 69)}" fill="${rlHex(n)}" stroke="#d8c38a" stroke-width=".5"/><path d="${ring(i, 69, 59)}" fill="${rlHex(n)}" opacity=".78" stroke="#d8c38a" stroke-width=".9"/><text x="100" y="27.6" fill="#fff" font-family="Arial,Helvetica,sans-serif" font-size="6.6" font-weight="700" text-anchor="middle" transform="rotate(${i * RL_SEG} 100 100)">${n}</text>`).join('') +
+    `<circle cx="100" cy="100" r="59" fill="#4a2a63"/><circle cx="100" cy="100" r="44" fill="#3d195b" stroke="#d8c38a" stroke-width="1.5"/>` +
+    [0,1,2,3].map((k) => `<rect x="98" y="66" width="4" height="68" rx="2" fill="#d8c38a" transform="rotate(${k * 45} 100 100)"/>`).join('') +
+    `<circle cx="100" cy="100" r="8" fill="#e8c96a"/></svg>`;
+  return (RL_ROTOR_URL = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg));
 }
 
 function rlBoardHtml() {
@@ -433,7 +441,7 @@ async function renderRulet(el) {
       <div class="disclaimer">🎡 Rulet, Premier Lig bakiyesinden <b>ayrı</b> bir sanal puanla oynanır: <b>RASCU</b>. Sıralamayı ve ASCU bakiyesini etkilemez.</div>
       <div class="card rl-top">
         <div class="rl-bal"><span>Rulet bakiyen</span><b id="rl-rascu">${fmtR(st.rascu)}</b></div>
-        <div class="rl-wheelbox"><svg viewBox="0 0 200 200" id="rl-svg" aria-label="Rulet çarkı">${rlWheelSvg()}</svg></div>
+        <div class="rl-wheelbox" id="rl-svg" role="img" aria-label="Rulet çarkı"><svg viewBox="0 0 200 200" aria-hidden="true">${rlRimSvg()}</svg><img id="rl-rotor" class="rl-rotor" src="${rlRotorUrl()}" alt="" draggable="false"><i id="rl-ball" class="rl-ball"></i></div>
         <div class="rl-res" id="rl-res">Çark dönüyor</div>
         <div class="rl-recent" id="rl-recent"></div>
       </div>
@@ -458,7 +466,10 @@ async function renderRulet(el) {
       </ul></div>
     </div>`;
 
-  const alive = () => token === RL_TOKEN && document.body.contains(el) && $('#rl-svg');
+  const rotorEl = $('#rl-rotor'), ballEl = $('#rl-ball'), boxEl = $('#rl-svg');
+  const alive = () => token === RL_TOKEN && boxEl.isConnected;
+  let sc = boxEl.clientWidth / 200; // 200 birimlik cark -> piksel
+  try { new ResizeObserver(() => { sc = boxEl.clientWidth / 200; }).observe(boxEl); } catch (_) { addEventListener('resize', () => { sc = boxEl.clientWidth / 200; }); }
   // ---- cark fizigi ----
   let wA = 0, boost = 0, boostAt = 0, spin = null, roll = null, ballPhi = null, ballR = 0, last = performance.now();
   const V0 = 900, TAU = 6; // serbest yuvarlanma: baslangic hizi (derece/sn) ve yavaslama
@@ -481,10 +492,9 @@ async function renderRulet(el) {
       ballPhi = phi; ballR = r;
       if (x >= 1) { ballPhi = spin.end; const f = spin.done; spin = null; f(); }
     }
-    const b = $('#rl-ball');
-    if (ballPhi === null) { b.setAttribute('cx', -10); b.setAttribute('cy', -10); }
-    else { const [x, y] = rlPt(wA + ballPhi, ballR); b.setAttribute('cx', x); b.setAttribute('cy', y); }
-    $('#rl-wheel').style.transform = `rotate(${wA}deg)`;
+    if (ballPhi === null) ballEl.style.visibility = 'hidden';
+    else { const [x, y] = rlPt(wA + ballPhi, ballR); ballEl.style.visibility = 'visible'; ballEl.style.transform = `translate3d(${(x * sc).toFixed(1)}px,${(y * sc).toFixed(1)}px,0)`; }
+    rotorEl.style.transform = `rotate(${wA.toFixed(2)}deg)`;
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);
@@ -639,23 +649,26 @@ async function renderRulet(el) {
       try { const f = await api('/roulette/feed'); if (alive()) { st.feed = f.items; drawLists(); } } catch (_) {}
     }
   })();
+  // Geri sayim: 250 ms'de bir, yalnizca DEGISEN yazi/renk ekrana yazilir (gereksiz yeniden cizim yok).
+  const cdEl = $('#rl-cd'), cdN = $('#rl-cdN'), cdT = $('#rl-cdT'), cdB = $('#rl-cdB'), tblEl = $('#rl-table'), undoEl = $('#rl-undo');
+  const put = (e, k, v) => { if (e['_' + k] !== v) { e['_' + k] = v; if (k === 'w') e.style.width = v; else e[k] = v; } };
   function tick() {
-    if (!alive()) { removeEventListener('mousemove', mm); removeEventListener('mouseup', mu); return; }
+    if (!alive()) return;
     const t = sNow(), r = Math.floor(t / st.round_ms), inR = t - r * st.round_ms, isOpen = inR < st.bet_ms;
-    const cd = $('#rl-cd');
     if (isOpen) {
       const left = Math.ceil((st.bet_ms - inR) / 1000);
-      $('#rl-cdN').textContent = left; $('#rl-cdB').style.width = ((st.bet_ms - inR) / st.bet_ms * 100) + '%';
-      cd.className = 'rl-cd' + (left <= 3 ? ' last' : ''); $('#rl-cdT').textContent = left <= 3 ? 'Son bahisler!' : 'Bahisler açık';
+      put(cdN, 'textContent', String(left)); put(cdB, 'w', (Math.round((st.bet_ms - inR) / st.bet_ms * 400) / 4) + '%');
+      put(cdEl, 'className', 'rl-cd' + (left <= 3 ? ' last' : '')); put(cdT, 'textContent', left <= 3 ? 'Son bahisler!' : 'Bahisler açık');
     } else {
-      cd.className = 'rl-cd closed'; $('#rl-cdN').textContent = Math.ceil((st.round_ms - inR) / 1000);
-      $('#rl-cdT').textContent = 'Bahisler kapandı · yeni tur ' + Math.ceil((st.round_ms - inR) / 1000) + ' sn sonra'; $('#rl-cdB').style.width = '0%';
+      const left = Math.ceil((st.round_ms - inR) / 1000);
+      put(cdEl, 'className', 'rl-cd closed'); put(cdN, 'textContent', String(left));
+      put(cdT, 'textContent', 'Bahisler kapandı · yeni tur ' + left + ' sn sonra'); put(cdB, 'w', '0%');
     }
-    $('#rl-table').classList.toggle('closed', !isOpen);
+    if (tblEl._closed !== !isOpen) { tblEl._closed = !isOpen; tblEl.classList.toggle('closed', !isOpen); }
     if (round !== null && r !== round && isOpen) onOpen();
     if (!isOpen && (open !== false || round !== r) && !closing) onClose(r);
     open = isOpen; round = r;
-    $('#rl-undo').disabled = !open || !stack.length;
+    const ud = !open || !stack.length; if (undoEl.disabled !== ud) undoEl.disabled = ud;
     setTimeout(tick, 250);
   }
   tick();
