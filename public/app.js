@@ -475,17 +475,30 @@ async function renderRulet(el) {
   }
   applyState(st);
   $('#rl-chips').addEventListener('click', (e) => { const b = e.target.closest('.rl-chip'); if (!b) return; chip = Number(b.dataset.v); $$('#rl-chips .rl-chip').forEach((c) => c.classList.toggle('sel', c === b)); });
-  async function bet(k) {
+  // Ard arda dokunuslar: her dokunus ANINDA tutara eklenir, istekler sirayla gonderilir.
+  const queue = []; let sending = false;
+  function bet(k) {
     if (!open) return toast('Bahisler kapandı, yeni turu bekleyin', true);
     if (shownRascu < chip) return toast('Yetersiz RASCU', true);
-    if (busy) return; busy = true;
-    bets[k] = (bets[k] || 0) + chip; drawBets(); setRascu(shownRascu - chip); // aninda goster
-    try { applyState(await api('/roulette/bet', { method: 'POST', body: { key: k, stake: chip } })); if (navigator.vibrate) try { navigator.vibrate(12); } catch (_) {} }
-    catch (e) { toast(e.message, true); try { applyState(await api('/roulette/state')); } catch (_) {} }
-    busy = false; $('#rl-undo').disabled = !open || !stakeTot();
+    bets[k] = (bets[k] || 0) + chip; drawBets(); setRascu(shownRascu - chip);
+    if (navigator.vibrate) try { navigator.vibrate(10); } catch (_) {}
+    queue.push([k, chip]); pump();
+  }
+  async function pump() {
+    if (sending) return; sending = true; busy = true;
+    let lastState = null;
+    while (queue.length) {
+      const [k, v] = queue[0];
+      try { lastState = await api('/roulette/bet', { method: 'POST', body: { key: k, stake: v } }); }
+      catch (e) { toast(e.message, true); lastState = null; }
+      queue.shift();
+    }
+    try { if (!lastState) lastState = await api('/roulette/state'); if (alive() && !closing) applyState(lastState); } catch (_) {}
+    sending = false; busy = false;
+    if (alive()) $('#rl-undo').disabled = !open || !stakeTot();
   }
   $('#rl-undo').addEventListener('click', async () => {
-    if (busy || !open) return; busy = true;
+    if (busy || sending || !open) return; busy = true;
     try { applyState(await api('/roulette/undo', { method: 'POST' })); } catch (e) { toast(e.message, true); }
     busy = false; $('#rl-undo').disabled = !open || !stakeTot();
   });
@@ -506,6 +519,9 @@ async function renderRulet(el) {
   let open = null, round = null, closing = false;
   async function onClose(r) {
     closing = true; spinRound = r;
+    while (sending) await new Promise((ok) => setTimeout(ok, 100)); // gonderilmekte olan fisleri bekle
+    let s0; try { s0 = await api('/roulette/state'); } catch (_) {}
+    if (s0) { bets = { ...s0.bets }; drawBets(); }
     const placed = { ...bets }, stk = stakeTot();
     let s; try { s = await api('/roulette/state'); } catch (_) { closing = false; return; }
     if (!alive()) return;
