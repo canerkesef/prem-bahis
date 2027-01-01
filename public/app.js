@@ -421,17 +421,23 @@ async function renderRulet(el) {
 
   const alive = () => token === RL_TOKEN && document.body.contains(el) && $('#rl-svg');
   // ---- cark fizigi ----
-  let wA = 0, boost = 0, boostAt = 0, spin = null, ballPhi = null, ballR = 0, last = performance.now();
+  let wA = 0, boost = 0, boostAt = 0, spin = null, roll = null, ballPhi = null, ballR = 0, last = performance.now();
+  const V0 = 900, TAU = 6; // serbest yuvarlanma: baslangic hizi (derece/sn) ve yavaslama
   const reduce = matchMedia('(prefers-reduced-motion:reduce)').matches;
   function frame(now) {
     if (!alive()) return;
     const dt = Math.min(0.05, (now - last) / 1000); last = now;
     wA = (wA + (reduce ? 0 : 22 + boost * Math.exp(-(now - boostAt) / 4500)) * dt) % 360;
+    if (roll && !spin) { // sonuc beklenirken top kenar yolunda doner
+      const t = (now - roll.t0) / 1000;
+      ballPhi = roll.phi0 - V0 * TAU * (1 - Math.exp(-t / TAU)); ballR = 89 + Math.sin(t * 9) * 0.6;
+    }
     if (spin) {
       const x = Math.min((now - spin.t0) / (spin.T * 1000), 1), e = 1 - (1 - x) ** 3;
       let phi = spin.phi0 + spin.d * e, r;
-      if (x < 0.6) r = 89 + Math.sin(x * 90) * 0.6;
-      else if (x < 0.86) { const s = (x - 0.6) / 0.26; r = 65.5 + 23.5 * (1 - s) ** 1.5 + Math.abs(Math.sin(s * Math.PI * 4)) * 5 * (1 - s); phi += 7 * Math.sin(s * Math.PI * 3) * (1 - s); }
+      const a = spin.drop || 0.6, w = 0.86 - a;
+      if (x < a) r = 89 + Math.sin(x * 90) * 0.6;
+      else if (x < 0.86) { const s = (x - a) / w; r = 65.5 + 23.5 * (1 - s) ** 1.5 + Math.abs(Math.sin(s * Math.PI * 4)) * 5 * (1 - s); phi += 7 * Math.sin(s * Math.PI * 3) * (1 - s); }
       else r = 65.5;
       ballPhi = phi; ballR = r;
       if (x >= 1) { ballPhi = spin.end; const f = spin.done; spin = null; f(); }
@@ -443,12 +449,20 @@ async function renderRulet(el) {
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);
-  const launch = (n, T) => new Promise((done) => {
+  // Top, bahisler kapandigi AN kenardan atilir (ag beklenmez). Sonuc gelince cebe yonlendirilir.
+  function startRoll() { boost = 70; boostAt = performance.now(); spin = null; roll = { t0: performance.now(), phi0: 210 - wA }; }
+  const finish = (n, minRoll) => new Promise((done) => {
     const end = RL_ORDER.indexOf(n) * RL_SEG;
-    if (T < 0.4) { ballPhi = end; ballR = 65.5; return done(); }
-    const phi0 = 210 - wA;
-    boost = 70; boostAt = performance.now();
-    spin = { t0: performance.now(), T: reduce ? 0.3 : T, phi0, d: -((((phi0 - end) % 360) + 360) % 360) - Math.max(2, Math.round(T * 0.8)) * 360, end, done };
+    const go = () => {
+      if (!alive()) return done();
+      if (!roll) { ballPhi = end; ballR = 65.5; return done(); }
+      const t = (performance.now() - roll.t0) / 1000;
+      if (t < minRoll) return setTimeout(go, (minRoll - t) * 1000);
+      const phi1 = roll.phi0 - V0 * TAU * (1 - Math.exp(-t / TAU)), v1 = V0 * Math.exp(-t / TAU), T2 = reduce ? 0.3 : 4.5;
+      const base = (((phi1 - end) % 360) + 360) % 360, extra = Math.max(0, Math.round((v1 * T2 / 3 - base) / 360));
+      spin = { t0: performance.now(), T: T2, phi0: phi1, d: -base - extra * 360, end, drop: 0.3, done }; roll = null;
+    };
+    go();
   });
 
   // ---- masa / bahisler ----
@@ -521,29 +535,43 @@ async function renderRulet(el) {
 
   // ---- tur dongusu (sunucu saatine gore) ----
   let open = null, round = null, closing = false;
+  const wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
+  let pendingOpen = false;
   async function onClose(r) {
     closing = true; spinRound = r;
-    while (sending) await new Promise((ok) => setTimeout(ok, 100)); // gonderilmekte olan fisleri bekle
-    let s0; try { s0 = await api('/roulette/state'); } catch (_) {}
-    if (s0) { bets = { ...s0.bets }; drawBets(); }
-    const placed = { ...bets }, stk = stakeTot();
-    let s; try { s = await api('/roulette/state'); } catch (_) { closing = false; return; }
-    if (!alive()) return;
-    applyState(s, true); bets = placed; drawBets(); drawLists();
-    const n = s.spin ? s.spin.n : null; if (n === null) { closing = false; return; }
-    if (stk) scrollTo({ top: 0, behavior: reduce ? 'auto' : 'smooth' }); else if (scrollY < 400) scrollTo({ top: 0, behavior: 'smooth' });
-    $('#rl-res').textContent = 'Dönüyor…';
-    const inR = sNow() - r * st.round_ms, T = Math.min(9, (st.bet_ms + 9000 - inR) / 1000);
-    await launch(n, T);
-    if (!alive()) return;
-    let back = 0; for (const [k, v] of Object.entries(placed)) back += rlPayout(k, v, n);
-    $('#rl-res').innerHTML = `<span class="rl-n" style="background:${rlCol(n)}">${n}</span>${n === 0 ? 'Yeşil' : RL_REDS.has(n) ? 'Kırmızı' : 'Siyah'}` + (stk ? (back ? `<span class="rl-w">+${back.toLocaleString('tr-TR')} RASCU döndü (net ${back - stk >= 0 ? '+' : '−'}${Math.abs(back - stk).toLocaleString('tr-TR')})</span>` : `<span class="rl-l">Bu tur kazanamadın (−${stk.toLocaleString('tr-TR')})</span>`) : '');
-    const c = cell('n' + n); if (c) c.classList.add('hit');
-    if (stk) toast(back ? `Kazandın! ${back.toLocaleString('tr-TR')} RASCU döndü 🎉` : `Kaybettin · ${n}`, !back);
-    spinRound = null; setRascu(s.rascu); drawLists(); closing = false;
+    try {
+      const inR0 = sNow() - r * st.round_ms, late = inR0 > st.bet_ms + 7000; // sayfa donus bitmek uzereyken acildiysa
+      if (!late) startRoll();
+      if (stakeTot()) scrollTo({ top: 0, behavior: reduce ? 'auto' : 'smooth' }); else if (scrollY < 400) scrollTo({ top: 0, behavior: 'smooth' });
+      $('#rl-res').textContent = 'Dönüyor…';
+      for (let i = 0; i < 30 && sending; i++) await wait(100); // gonderilmekte olan fisler
+      // Sonucu al: hata/gecikmede tekrar dene (top bu sirada donmeye devam eder).
+      let s = null;
+      for (let i = 0; i < 12 && alive(); i++) {
+        try { s = await api('/roulette/state'); } catch (_) { s = null; }
+        if (s && s.spin && s.spin.round === r) break;
+        s = null; await wait(700);
+      }
+      if (!alive()) return;
+      if (!s) { roll = null; ballPhi = null; $('#rl-res').textContent = 'Bağlantı zayıf, sonuç alınamadı. Bahislerin kayıtlı, sonraki turda hesabına yansır.'; return; }
+      applyState(s, true); drawLists();
+      const placed = { ...s.bets }, stk = Object.values(placed).reduce((a, b) => a + b, 0), n = s.spin.n;
+      await finish(n, late ? 0 : 3);
+      if (!alive()) return;
+      let back = 0; for (const [k, v] of Object.entries(placed)) back += rlPayout(k, v, n);
+      $('#rl-res').innerHTML = `<span class="rl-n" style="background:${rlCol(n)}">${n}</span>${n === 0 ? 'Yeşil' : RL_REDS.has(n) ? 'Kırmızı' : 'Siyah'}` + (stk ? (back ? `<span class="rl-w">+${back.toLocaleString('tr-TR')} RASCU döndü (net ${back - stk >= 0 ? '+' : '−'}${Math.abs(back - stk).toLocaleString('tr-TR')})</span>` : `<span class="rl-l">Bu tur kazanamadın (−${stk.toLocaleString('tr-TR')})</span>`) : '');
+      const c = cell('n' + n); if (c) c.classList.add('hit');
+      if (stk) toast(back ? `Kazandın! ${back.toLocaleString('tr-TR')} RASCU döndü 🎉` : `Kaybettin · ${n}`, !back);
+      spinRound = null; setRascu(s.rascu); drawLists();
+    } catch (e) { console.error('[rulet]', e); }
+    finally {
+      closing = false; spinRound = null;
+      if (pendingOpen) { pendingOpen = false; setTimeout(onOpen, 2500); } // sonucu biraz goster, sonra yeni tur
+    }
   }
   async function onOpen() {
-    ballPhi = null; $$('#rl-board .rl-c.hit').forEach((x) => x.classList.remove('hit'));
+    if (closing) { pendingOpen = true; return; } // donus bitmeden topu silme
+    roll = null; spin = null; ballPhi = null; $$('#rl-board .rl-c.hit').forEach((x) => x.classList.remove('hit'));
     $('#rl-res').textContent = 'Bahisler açık';
     try { const s = await api('/roulette/state'); if (alive()) applyState(s); } catch (_) {}
   }
