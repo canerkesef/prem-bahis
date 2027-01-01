@@ -712,6 +712,10 @@ app.get('/api/roulette/state', requireAuth, async (req, res) => {
   try { res.json(await roulette.state(req.user.id)); }
   catch (e) { res.status(500).json({ error: String(e.message || e) }); }
 });
+app.get('/api/roulette/feed', requireAuth, async (req, res) => {
+  try { res.json(await roulette.feed()); }
+  catch (e) { res.status(500).json({ error: String(e.message || e) }); }
+});
 app.post('/api/roulette/bet', requireAuth, async (req, res) => {
   try {
     const r = await roulette.placeBet(req.user.id, String(req.body.key || ''), Number(req.body.stake));

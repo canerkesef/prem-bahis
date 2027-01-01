@@ -90,10 +90,16 @@ async function state(userId) {
   await ensureRouletteSchema();
   const now = Date.now();
   const cur = roundOf(now);
-  await sql.begin(async (tx) => {
-    await tx`SELECT pg_advisory_xact_lock(${userId})`;
-    await settleUser(tx, userId, now);
-  });
+  // Biten turlarin TUM oyuncular icin sonuclandirilmasi (siralama herkes icin guncel kalsin).
+  const lastClosedAll = betsOpen(now) ? cur - 1 : cur;
+  const waiting = await sql`SELECT DISTINCT user_id FROM roulette_bets WHERE settled_at IS NULL AND round_id <= ${lastClosedAll}`;
+  const ids = new Set([userId, ...waiting.map((w) => Number(w.user_id))]);
+  for (const id of ids) {
+    await sql.begin(async (tx) => {
+      await tx`SELECT pg_advisory_xact_lock(${id})`;
+      await settleUser(tx, id, now);
+    });
+  }
   const [u] = await sql`SELECT rascu FROM users WHERE id=${userId}`;
   const mine = await sql`SELECT bet_key, SUM(stake) AS s FROM roulette_bets WHERE user_id=${userId} AND round_id=${cur} GROUP BY bet_key`;
   const order = await sql`SELECT bet_key, stake FROM roulette_bets WHERE user_id=${userId} AND round_id=${cur} ORDER BY id`;
@@ -116,6 +122,7 @@ async function state(userId) {
     recent,
     history: hist.map((h) => ({ round: Number(h.round_id), stake: Number(h.stake), back: Number(h.back), n: Number(h.n) })),
     board: board.map((b) => ({ id: Number(b.id), username: b.username, rascu: Number(b.rascu) })),
+    feed: (await feed()).items,
   };
 }
 
@@ -139,6 +146,27 @@ async function placeBet(userId, key, stake) {
   return { ok: true };
 }
 
+// Herkesin son bahisleri (ortak akis). Ayni oyuncu+tur+hucre tek satir olarak toplanir.
+// Sonucu belli olan turlarda kazanc/kayip sunucuda hesaplanir (oyuncu sayfayi acmamis olsa bile).
+async function feed(limit = 25) {
+  await ensureRouletteSchema();
+  const now = Date.now();
+  const cur = roundOf(now);
+  const lastClosed = betsOpen(now) ? cur - 1 : cur;
+  const rows = await sql`SELECT u.id AS uid, u.username, b.round_id, b.bet_key, SUM(b.stake) AS stake, MAX(b.id) AS mid
+    FROM roulette_bets b JOIN users u ON u.id = b.user_id
+    GROUP BY u.id, u.username, b.round_id, b.bet_key
+    ORDER BY mid DESC LIMIT ${limit}`;
+  return {
+    now,
+    items: rows.map((r) => {
+      const round = Number(r.round_id), stake = Number(r.stake);
+      const n = round <= lastClosed ? resultFor(round) : null;
+      return { uid: Number(r.uid), user: r.username, round, key: r.bet_key, stake, n, back: n === null ? null : payout(r.bet_key, stake, n) };
+    }),
+  };
+}
+
 // Bu turdaki SON bahsi geri al (yalnizca bahisler aciksa).
 async function undoBet(userId) {
   await ensureRouletteSchema();
@@ -157,4 +185,4 @@ async function undoBet(userId) {
   return done ? { ok: true } : { error: 'Geri alınacak bahis yok.' };
 }
 
-module.exports = { ensureRouletteSchema, state, placeBet, undoBet, RASCU_START, resultFor, payout, ROUND_MS, BET_MS };
+module.exports = { ensureRouletteSchema, state, feed, placeBet, undoBet, RASCU_START, resultFor, payout, ROUND_MS, BET_MS };

@@ -408,7 +408,7 @@ async function renderRulet(el) {
           <div class="rl-cd" id="rl-cd"><span class="rl-num" id="rl-cdN">●</span><div class="rl-txt"><span id="rl-cdT">Masa hazırlanıyor</span><div class="rl-bar"><i id="rl-cdB"></i></div></div></div>
         </div>
       </div>
-      <div class="card"><h3>Son turların</h3><div id="rl-hist"></div></div>
+      <div class="card"><h3>Son bahisler <small style="font-weight:600;color:var(--muted);font-size:12px">tüm oyuncular</small></h3><div id="rl-hist"></div></div>
       <div class="card"><h3>Rulet sıralaması</h3><div id="rl-lb"></div></div>
       <div class="card rl-rules"><h3>Rulet kuralları</h3><ul>
         <li>Herkes <b>${fmtR(st.start)}</b> ile başlar. RASCU, Premier Lig ASCU bakiyesinden ayrıdır; yeni sezonda sıfırlanır.</li>
@@ -479,8 +479,15 @@ async function renderRulet(el) {
   function drawLists() {
     const hide = spinRound;
     $('#rl-recent').innerHTML = st.recent.filter((x) => x.round !== hide).slice(0, 12).map((x) => `<span style="background:${rlCol(x.n)}">${x.n}</span>`).join('');
-    const hs = st.history.filter((h) => h.round !== hide);
-    $('#rl-hist').innerHTML = hs.length ? hs.map((h) => { const net = h.back - h.stake; return `<div class="rl-hrow"><span><i style="background:${rlCol(h.n)}">${h.n}</i>${fmtR(h.stake)} oynandı</span><span class="${net >= 0 ? 'rl-pos' : 'rl-neg'}">${net >= 0 ? '+' : '−'}${Math.abs(net).toLocaleString('tr-TR')}</span></div>`; }).join('') : '<div class="rl-hrow" style="color:var(--muted)">Henüz oynamadın</div>';
+    const esc = (x) => String(x).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+    const fd = st.feed || [];
+    $('#rl-hist').innerHTML = fd.length ? fd.map((f) => {
+      const wait = f.n === null || f.round === hide;
+      const res = wait ? '<span class="rl-wait">⏳ bekliyor</span>'
+        : f.back > 0 ? `<span class="rl-pos">+${f.back.toLocaleString('tr-TR')}</span>` : `<span class="rl-neg">−${f.stake.toLocaleString('tr-TR')}</span>`;
+      const ball = wait ? '' : `<i style="background:${rlCol(f.n)}">${f.n}</i>`;
+      return `<div class="rl-hrow${f.uid === ME.id ? ' rl-me' : ''}"><span>${ball}<b>${esc(f.user)}</b> · ${rlLabel(f.key)} · ${f.stake.toLocaleString('tr-TR')}</span>${res}</div>`;
+    }).join('') : '<div class="rl-hrow" style="color:var(--muted)">Henüz bahis yok</div>';
     $('#rl-lb').innerHTML = st.board.map((u, i) => `<div class="rl-hrow${u.id === ME.id ? ' rl-me' : ''}"><span><b>${i + 1}.</b> ${u.username}</span><span>${fmtR(u.rascu)}</span></div>`).join('');
   }
   function applyState(s, keepBal) {
@@ -575,6 +582,15 @@ async function renderRulet(el) {
     $('#rl-res').textContent = 'Bahisler açık';
     try { const s = await api('/roulette/state'); if (alive()) applyState(s); } catch (_) {}
   }
+  // Diger oyuncularin bahislerini canli gormek icin akisi birkac saniyede bir yenile.
+  (async function feedLoop() {
+    while (alive()) {
+      await wait(4000);
+      if (!alive()) break;
+      if (sending || document.hidden) continue;
+      try { const f = await api('/roulette/feed'); if (alive()) { st.feed = f.items; drawLists(); } } catch (_) {}
+    }
+  })();
   function tick() {
     if (!alive()) { removeEventListener('mousemove', mm); removeEventListener('mouseup', mu); return; }
     const t = sNow(), r = Math.floor(t / st.round_ms), inR = t - r * st.round_ms, isOpen = inR < st.bet_ms;
