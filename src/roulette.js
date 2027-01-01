@@ -96,6 +96,7 @@ async function state(userId) {
   });
   const [u] = await sql`SELECT rascu FROM users WHERE id=${userId}`;
   const mine = await sql`SELECT bet_key, SUM(stake) AS s FROM roulette_bets WHERE user_id=${userId} AND round_id=${cur} GROUP BY bet_key`;
+  const order = await sql`SELECT bet_key, stake FROM roulette_bets WHERE user_id=${userId} AND round_id=${cur} ORDER BY id`;
   const open = betsOpen(now);
   // Son 12 turun sonuclari (kapanmis turlar). Donmekte olan turun sonucu da "spin" olarak verilir.
   const lastClosed = open ? cur - 1 : cur;
@@ -111,6 +112,7 @@ async function state(userId) {
     spin: open ? null : { round: cur, n: resultFor(cur) },
     rascu: Number(u.rascu), chips: CHIPS, start: RASCU_START,
     bets: Object.fromEntries(mine.map((b) => [b.bet_key, Number(b.s)])),
+    bet_list: order.map((b) => [b.bet_key, Number(b.stake)]),
     recent,
     history: hist.map((h) => ({ round: Number(h.round_id), stake: Number(h.stake), back: Number(h.back), n: Number(h.n) })),
     board: board.map((b) => ({ id: Number(b.id), username: b.username, rascu: Number(b.rascu) })),
