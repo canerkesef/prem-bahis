@@ -1,6 +1,6 @@
 'use strict';
 
-const { sql } = require('./db');
+const { sql, DEFAULT_END } = require('./db');
 const { CS_SCORES } = require('./odds-derive');
 
 // KURAL 1'deki minimum tutar (KURAL 13 elenme kontrolu icin de kullanilir).
@@ -158,6 +158,7 @@ async function settleMatch(matchId, homeScore, awayScore, htHome = null, htAway 
 
     // KURAL 3: Bu maca hic kupon yapmamis onayli oyunculardan katilim cezasi dus.
     // Admin de oyuncu sayilir. Yalnizca ILK sonuclandirmada uygulanir; duzeltmede tekrar uygulanmaz.
+    // ISTISNA: Sezon bitisinden SONRA baslayan maclarda kupon yapilamadigi icin ceza yok.
     // ISTISNA: PREMİER LİG BOT bu cezadan MUAF. Bot yalnizca raporu olan maclara oynar;
     // raporu olmayan maclara oynamamasi dogaldir, ceza yememeli (is_bot=true haric tutulur).
     const penalty = Number(process.env.NO_BET_PENALTY || 100);
@@ -165,7 +166,9 @@ async function settleMatch(matchId, homeScore, awayScore, htHome = null, htAway 
       await tx`
         UPDATE users SET balance = GREATEST(balance - ${penalty}, 0)
         WHERE status='approved' AND COALESCE(is_bot, false) = false
-          AND id NOT IN (SELECT user_id FROM coupons WHERE match_id=${matchId})`;
+          AND id NOT IN (SELECT user_id FROM coupons WHERE match_id=${matchId})
+          AND (SELECT commence_time FROM matches WHERE id=${matchId})
+              < COALESCE((SELECT season_end FROM app_state WHERE id=1), ${DEFAULT_END}::timestamptz)`;
     }
 
     // KURAL 13: Bakiyeleri degisti -> elenme durumlarini yeniden hesapla.

@@ -182,7 +182,17 @@ for (const g of MARKET_GROUPS) {
 const STATUS_LABELS = { pending: 'Bekliyor', won: 'Kazandı', lost: 'Kaybetti', void: 'İptal' };
 
 let ME = null;
-let CONFIG = { min_stake: 50, tournament_end: '2027-01-01T00:00:00+03:00', no_bet_penalty: 100 };
+let CONFIG = { min_stake: 50, tournament_end: '2027-01-01T00:00:00+03:00', season_no: 1, start_balance: 12500, no_bet_penalty: 100 };
+// Sezon bitis tarihi, ornek: "30 Mayıs 2027"
+function seasonEndTxt() {
+  const d = new Date(CONFIG.tournament_end);
+  return isNaN(d) ? '' : d.toLocaleDateString('tr-TR', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Europe/Istanbul' });
+}
+// Sampiyonluk rozeti (gecmis sezon sampiyonlari).
+function titleTag(n) {
+  n = Number(n) || 0;
+  return n ? `<span class="title-tag" title="${n} kez sezon şampiyonu">🏆${n > 1 ? '×' + n : ''}</span>` : '';
+}
 
 // ---------- Auth ekrani ----------
 $$('.tab').forEach((t) =>
@@ -449,7 +459,7 @@ function rulesCard() {
   const groups = [
     ['Puan / Bakiye Kuralları', [
       `Her maç için kupon oynama alt tutar limiti <b>${min} ASCU</b>'dur.`,
-      `Turnuva <b>1 Ocak</b> itibarı ile sonuçlanır; bakiyesi en yüksek olan kazanır.`,
+      `${CONFIG.season_no}. sezon <b>${seasonEndTxt()}</b> günü sona erer (Premier Lig'in son maç günü); o an bakiyesi en yüksek olan sezon şampiyonu olur ve adı Şampiyonlar listesine yazılır.`,
       `Kupon oynanmayan ve oynamaya kapatılmış <b>her maç için</b> hesaptan <b>${pen} ASCU</b> düşülür.`,
       `Maç başladıktan sonra o maça bahis oynanamaz (bahis maç başlangıç saniyesinde kapanır).`,
       `Eksi bakiyeye düşülemez; kupon için yeterli bakiye şartı aranır.`,
@@ -1140,7 +1150,7 @@ function championCard(u, leaderDays) {
   return `<div class="champion" data-uid="${u.id}">
     <div class="champ-glow"></div>
     <span class="champ-logo cat-bg" role="img" aria-label="Premier Lig"></span>
-    <div class="champ-name">${u.username}${u.is_bot ? '<span class="bot-tag">🤖 BOT</span>' : ''}${u.is_admin ? '<span class="admin-tag">admin</span>' : ''}${you}${elim}</div>
+    <div class="champ-name">${u.username}${u.is_bot ? '<span class="bot-tag">🤖 BOT</span>' : ''}${u.is_admin ? '<span class="admin-tag">admin</span>' : ''}${titleTag(u.titles)}${you}${elim}</div>
     <div class="champ-bal">${fmtTL(u.balance)}</div>
     ${Number(u.pending_stake) > 0 ? `<div class="champ-pend">${fmtTL(u.pending_stake)} kuponda</div>` : ''}
     <div class="champ-days">${daysTxt}</div>
@@ -1161,7 +1171,7 @@ function playerRow(u, rank, leadBal) {
       <div class="prow-left">
         <div class="rank ${medal}">${rank}</div>
         <div class="pinfo">
-          <div class="uname">${u.username}${u.is_bot ? '<span class="bot-tag">🤖 BOT</span>' : ''}${u.is_admin ? '<span class="admin-tag">admin</span>' : ''}${elim}${you}${Number(u.leader_total_days) >= 1 ? `<span class="lead-badge" title="Toplam liderlik süresi"><span class="logo-ico cat-bg"></span>${u.leader_total_days}g</span>` : ''}${Number(u.last_total_days) >= 1 ? `<span class="last-badge" title="Toplam sonunculuk süresi">${BUCKET_SVG}${u.last_total_days}g</span>` : ''}</div>
+          <div class="uname">${u.username}${u.is_bot ? '<span class="bot-tag">🤖 BOT</span>' : ''}${u.is_admin ? '<span class="admin-tag">admin</span>' : ''}${titleTag(u.titles)}${elim}${you}${Number(u.leader_total_days) >= 1 ? `<span class="lead-badge" title="Toplam liderlik süresi"><span class="logo-ico cat-bg"></span>${u.leader_total_days}g</span>` : ''}${Number(u.last_total_days) >= 1 ? `<span class="last-badge" title="Toplam sonunculuk süresi">${BUCKET_SVG}${u.last_total_days}g</span>` : ''}</div>
           <div class="pgap">Lidere fark: <b>-${fmtTL(gap)}</b></div>
         </div>
       </div>
@@ -1172,17 +1182,36 @@ function playerRow(u, rank, leadBal) {
   </div>`;
 }
 
+// Son sampiyon karti + Sampiyonlar listesi.
+function championsHtml(seasons) {
+  if (!seasons || !seasons.length) return '';
+  const s = seasons[0];
+  const date = new Date(s.ended_at).toLocaleDateString('tr-TR', { day: 'numeric', month: 'long', year: 'numeric' });
+  const list = seasons.map((x) => `<div class="hof-row" ${x.champion_id ? `data-uid="${x.champion_id}"` : ''}>
+      <span class="hof-no">${x.season_no}. Sezon</span>
+      <span class="hof-name">🏆 ${x.champion_name || '—'}</span>
+      <span class="hof-bal">${x.champion_balance ? fmtTL(x.champion_balance) : ''}</span></div>`).join('');
+  return `<div class="last-champ" ${s.champion_id ? `data-uid="${s.champion_id}"` : ''}>
+      <div class="lc-cup">🏆</div>
+      <div class="lc-txt"><small>Son Şampiyon · ${s.season_no}. Sezon</small>
+        <b>${s.champion_name || '—'}</b>
+        <span>${s.champion_balance ? fmtTL(s.champion_balance) + ' ile' : ''} sezonu zirvede bitirdi · ${date}</span></div>
+    </div>
+    ${seasons.length > 1 ? `<div class="hof"><div class="hof-title">Şampiyonlar</div>${list}</div>` : ''}`;
+}
+
 async function renderKullanicilar(el) {
-  const { users, leaderDays } = await api('/users');
-  if (!users.length) { el.innerHTML = '<div class="empty">Henüz oyuncu yok.</div>'; return; }
+  const [{ users, leaderDays }, sz] = await Promise.all([api('/users'), api('/seasons').catch(() => ({ seasons: [] }))]);
+  if (!users.length) { el.innerHTML = championsHtml(sz.seasons) + '<div class="empty">Henüz oyuncu yok.</div>'; return; }
   const leadBal = Number(users[0].balance) || 0;
   const rest = users.slice(1).map((u, i) => playerRow(u, i + 2, leadBal)).join('');
   el.innerHTML =
-    `<div class="section-title">🏆 Şampiyonluk Yarışı <small>1 Ocak'ta bakiyesi en yüksek olan kazanır</small></div>` +
+    championsHtml(sz.seasons) +
+    `<div class="section-title">🏆 ${CONFIG.season_no}. Sezon Şampiyonluk Yarışı <small>${seasonEndTxt()} günü bakiyesi en yüksek olan kazanır</small></div>` +
     statLegend() +
     championCard(users[0], leaderDays) +
     rest;
-  $$('.champion, .prow', el).forEach((r) => r.addEventListener('click', () => renderUserDetail(r.dataset.uid)));
+  $$('.champion, .prow, .last-champ[data-uid], .hof-row[data-uid]', el).forEach((r) => r.addEventListener('click', () => renderUserDetail(r.dataset.uid)));
 }
 
 async function renderUserDetail(uid) {
@@ -1227,7 +1256,7 @@ async function renderUserDetail(uid) {
   el.innerHTML = `
     <button class="btn-ghost" id="back-btn" style="margin-bottom:14px">← Oyuncular</button>
     <div class="card">
-      <h3>${user.username}${user.is_bot ? '<span class="bot-tag">🤖 BOT</span>' : ''}${user.is_admin ? '<span class="admin-tag">admin</span>' : ''}${user.lost_badge ? '<span class="elim-tag">Kaybetti</span>' : ''}</h3>
+      <h3>${user.username}${user.is_bot ? '<span class="bot-tag">🤖 BOT</span>' : ''}${user.is_admin ? '<span class="admin-tag">admin</span>' : ''}${titleTag(user.titles)}${user.lost_badge ? '<span class="elim-tag">Kaybetti</span>' : ''}</h3>
       <div class="coupon-meta" style="margin:0">
         <span>Bakiye: <b style="color:var(--gold)">${fmtTL(user.balance)}</b></span>
         ${Number(user.pending) > 0 ? `<span>Kuponda: <b>${fmtTL(user.pending)}</b></span>` : ''}
@@ -1552,15 +1581,20 @@ async function renderAdmin(el) {
     </div>
 
     <div class="card">
-      <h3>🔄 Sezonu Sıfırla</h3>
+      <h3>🔄 Sezonu Bitir & Yeni Sezonu Başlat</h3>
       <p style="color:var(--muted);font-size:13px;line-height:1.5;margin-bottom:12px">
-        Tüm kuponları siler ve <b>herkesin bakiyesini 1.000 ASCU'ya</b> döndürür.
-        Kullanıcı hesapları <b>silinmez</b>. Geri alınamaz.
+        Önce biten sezonun sıralaması arşivlenir ve <b>en yüksek bakiyeli oyuncu sezon şampiyonu</b> olarak kaydedilir
+        (Oyuncular sayfasında "Son Şampiyon" olarak görünür). Ardından tüm kuponlar silinir ve
+        <b>herkesin bakiyesi ${fmtTL(CONFIG.start_balance)}</b> olur. Kullanıcı hesapları <b>silinmez</b>. Geri alınamaz.
       </p>
+      <label style="display:block;font-size:13px;color:var(--muted);margin-bottom:12px">
+        Yeni sezonun bitiş tarihi (Premier Lig son maç günü)
+        <input type="date" id="reset-end" value="2027-05-30" style="display:block;margin-top:6px;background:var(--bg);border:1px solid var(--line);color:var(--text);padding:10px;border-radius:8px;font-size:15px" />
+      </label>
       <label style="display:flex;align-items:center;gap:8px;font-size:13px;color:var(--muted);margin-bottom:12px">
         <input type="checkbox" id="reset-matches" /> Sonuçlanan maçları da tekrar bahse aç
       </label>
-      <button class="btn-sm btn-no" id="reset-btn">Kuponları & Bakiyeleri Sıfırla</button>
+      <button class="btn-sm btn-no" id="reset-btn">Sezonu Bitir & Yeni Sezonu Başlat</button>
       <div id="reset-msg" style="margin-top:10px;font-size:13px;color:var(--muted)"></div>
     </div>`;
 
@@ -1633,13 +1667,16 @@ async function renderAdmin(el) {
 
   // Sezonu sifirla
   $('#reset-btn').addEventListener('click', async () => {
-    if (!confirm('TÜM kuponlar silinecek ve herkesin bakiyesi 1.000 ASCU olacak. Emin misin?')) return;
+    const endDay = $('#reset-end').value;
+    if (!endDay) return toast('Yeni sezonun bitiş tarihini seçin', true);
+    if (!confirm(`Biten sezonun şampiyonu kaydedilecek, TÜM kuponlar silinecek ve herkesin bakiyesi ${fmtTL(CONFIG.start_balance)} olacak. Yeni sezon ${endDay.split('-').reverse().join('.')} günü bitecek. Emin misin?`)) return;
     const msg = $('#reset-msg');
     msg.textContent = 'Sıfırlanıyor…';
     try {
       const alsoMatches = $('#reset-matches').checked;
-      await api('/admin/reset', { method: 'POST', body: { matches: alsoMatches } });
-      toast('Sıfırlandı ✅');
+      const r = await api('/admin/reset', { method: 'POST', body: { matches: alsoMatches, season_end: endDay } });
+      toast(r.archived && r.archived.champion ? `${r.archived.season_no}. sezon şampiyonu: ${r.archived.champion} 🏆 Yeni sezon başladı` : 'Yeni sezon başladı ✅');
+      const me = await api('/me'); if (me.config) CONFIG = me.config;
       await refreshMe();
       render('admin');
     } catch (e) {

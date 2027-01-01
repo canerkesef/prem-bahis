@@ -5,7 +5,7 @@ const express = require('express');
 const cookieParser = require('cookie-parser');
 const bcrypt = require('bcryptjs');
 
-const { sql, ensureAdmin, ensureSchema } = require('../src/db');
+const { sql, ensureAdmin, ensureSchema, getSeason } = require('../src/db');
 const { seedSampleMatches } = require('../src/seed');
 const { refreshMatches, refreshResults, hasApi, fetchStandings, normName, fetchLiveScores } = require('../src/oddsApi');
 const { settleMatch, voidMatch, applyHalfTime } = require('../src/settle');
@@ -131,7 +131,8 @@ app.post('/api/logout', (req, res) => {
 app.get('/api/me', async (req, res) => {
   try {
     const u = await currentUser(req);
-    const config = { min_stake: MIN_STAKE, tournament_end: TOURNAMENT_END, no_bet_penalty: Number(process.env.NO_BET_PENALTY || 100) };
+    const season = await getSeason();
+    const config = { min_stake: MIN_STAKE, tournament_end: season.end, season_no: season.no, start_balance: START_BALANCE, no_bet_penalty: Number(process.env.NO_BET_PENALTY || 100) };
     if (!u) return res.json({ user: null, config });
     const [pend] = await sql`SELECT COALESCE(SUM(stake),0) AS p FROM coupons WHERE user_id=${u.id} AND status='pending'`;
     res.json({ user: { id: Number(u.id), username: u.username, is_admin: !!u.is_admin, status: u.status, balance: Number(u.balance), pending: Number(pend.p), eliminated: !!u.eliminated }, config });
@@ -425,8 +426,8 @@ app.post('/api/coupons', requireAuth, async (req, res) => {
     // KURAL 13: Elenmis (Kaybetti) oyuncu yeni kupon yapamaz.
     if (req.user.eliminated) return res.status(400).json({ error: 'Bakiyeniz yetersiz kaldigi icin turnuvadan elendiniz (Kaybetti). Yeni kupon yapamazsiniz.' });
     // KURAL 2: Turnuva bittiyse yeni kupon yok.
-    if (Date.now() >= new Date(TOURNAMENT_END).getTime()) {
-      return res.status(400).json({ error: 'Turnuva sona erdi (1 Ocak). Yeni kupon yapilamaz.' });
+    if (Date.now() >= new Date((await getSeason()).end).getTime()) {
+      return res.status(400).json({ error: 'Sezon sona erdi. Yeni sezon baslayana kadar kupon yapilamaz.' });
     }
     // KURAL 1: Minimum kupon tutari.
     if (stake < MIN_STAKE) return res.status(400).json({ error: `Minimum kupon tutari ${MIN_STAKE} ASCU.` });
@@ -578,15 +579,21 @@ app.get('/api/users', requireAuth, async (req, res) => {
     for (const s of stats) statMap[Number(s.user_id)] = s;
 
     // Kacirilan mac = kupon oynanmamis sonuclanmis mac sayisi.
-    const totalSettledRow = await sql`SELECT COUNT(*)::int AS n FROM matches WHERE status='settled'`;
+    // Yalnizca bu sezonun maclari (sezon baslatildiktan sonra baslayanlar) sayilir.
+    let seasonStart = new Date(0);
+    try { const [ls] = await sql`SELECT season_started AS t FROM app_state WHERE id=1`; if (ls && ls.t) seasonStart = new Date(ls.t); } catch (_) {}
+    const totalSettledRow = await sql`SELECT COUNT(*)::int AS n FROM matches WHERE status='settled' AND commence_time > ${seasonStart}`;
     const totalSettled = totalSettledRow[0].n;
     const played = await sql`
       SELECT c.user_id, COUNT(DISTINCT c.match_id)::int AS n
-      FROM coupons c JOIN matches m ON m.id = c.match_id AND m.status='settled'
+      FROM coupons c JOIN matches m ON m.id = c.match_id AND m.status='settled' AND m.commence_time > ${seasonStart}
       GROUP BY c.user_id`;
     const playedMap = {};
     for (const p of played) playedMap[Number(p.user_id)] = p.n;
 
+    // Sampiyonluk sayisi (gecmis sezonlar).
+    const titleMap = {};
+    try { for (const t of await sql`SELECT champion_id, COUNT(*)::int AS n FROM seasons WHERE champion_id IS NOT NULL GROUP BY champion_id`) titleMap[Number(t.champion_id)] = t.n; } catch (_) {}
     const now = Date.now();
     const users = rows.map((u) => {
       const id = Number(u.id);
@@ -604,6 +611,7 @@ app.get('/api/users', requireAuth, async (req, res) => {
         missed: Math.max(totalSettled - (playedMap[id] || 0), 0),
         leader_total_days: totalLeaderDays,
         last_total_days: totalLastDays,
+        titles: titleMap[id] || 0,
       };
     });
 
@@ -640,7 +648,9 @@ app.get('/api/users/:id', requireAuth, async (req, res) => {
         delta: Number(r.delta), at: r.created_at,
       }));
     } catch (_) { balanceLog = []; }
-    res.json({ user: { id: Number(u.id), username: u.username, is_admin: !!u.is_admin, is_bot: !!u.is_bot, balance: Number(u.balance), pending, eliminated: !!u.eliminated, lost_badge: !!(u.lost_badge || u.eliminated), created_at: u.created_at }, coupons, stats, balanceLog });
+    let titles = 0;
+    try { const [t] = await sql`SELECT COUNT(*)::int AS n FROM seasons WHERE champion_id=${Number(u.id)}`; titles = t.n; } catch (_) {}
+    res.json({ user: { id: Number(u.id), username: u.username, is_admin: !!u.is_admin, is_bot: !!u.is_bot, balance: Number(u.balance), pending, titles, eliminated: !!u.eliminated, lost_badge: !!(u.lost_badge || u.eliminated), created_at: u.created_at }, coupons, stats, balanceLog });
   } catch (e) {
     res.status(500).json({ error: String(e.message || e) });
   }
@@ -695,12 +705,49 @@ app.post('/api/admin/coupons/:id/cancel', requireAdmin, async (req, res) => {
   } catch (e) { res.status(500).json({ error: String(e.message || e) }); }
 });
 
+// Gecmis sezonlar ve sampiyonlari (en yeni once).
+app.get('/api/seasons', requireAuth, async (req, res) => {
+  try {
+    const rows = await sql`SELECT season_no, ended_at, champion_id, champion_name, champion_balance, standings FROM seasons ORDER BY season_no DESC, id DESC`;
+    res.json({ seasons: rows.map((s) => ({
+      season_no: Number(s.season_no), ended_at: s.ended_at,
+      champion_id: s.champion_id != null ? Number(s.champion_id) : null,
+      champion_name: s.champion_name, champion_balance: Number(s.champion_balance),
+      standings: typeof s.standings === 'string' ? JSON.parse(s.standings) : (s.standings || []),
+    })) });
+  } catch (e) { res.status(500).json({ error: String(e.message || e) }); }
+});
+
 // Admin: sezonu sifirla — tum kuponlari sil, herkesin bakiyesini basa dondur
 // (kullanici hesaplari SILINMEZ). Istege bagli: maclarin sonuclarini da temizle.
 app.post('/api/admin/reset', requireAdmin, async (req, res) => {
   try {
     const alsoMatches = req.body && req.body.matches === true;
+    // Yeni sezonun bitis tarihi (YYYY-AA-GG). O gunun sonuna kadar kupon yapilabilir (TR saati).
+    const endDay = String((req.body && req.body.season_end) || '');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(endDay)) return res.status(400).json({ error: 'Yeni sezonun bitis tarihini girin.' });
+    const newEnd = new Date(endDay + 'T23:59:59+03:00');
+    if (!(newEnd.getTime() > Date.now())) return res.status(400).json({ error: 'Bitis tarihi gelecekte olmali.' });
+    let archived = null;
     await sql.begin(async (tx) => {
+      // Biten sezonu arsivle: sampiyon = en yuksek bakiyeli oyuncu (bot haric).
+      // Yalnizca sezonda kupon oynandiysa (cift basmada bos sezon arsivlenmez).
+      const [cnt] = await tx`SELECT COUNT(*)::int AS n FROM coupons`;
+      const [st] = await tx`SELECT season_no, season_end FROM app_state WHERE id=1 FOR UPDATE`;
+      const seasonNo = Number((st && st.season_no) || 1);
+      // Bitis ani: sezonun bitis tarihi (gectiyse), yoksa simdi.
+      const oldEnd = new Date(st && st.season_end ? st.season_end : TOURNAMENT_END).getTime() - 1000;
+      const endedAt = new Date(Math.min(Date.now(), oldEnd));
+      if (cnt.n > 0) {
+        const table = await tx`SELECT id, username, balance, COALESCE(is_bot,false) AS is_bot FROM users WHERE status='approved' ORDER BY balance DESC, id ASC`;
+        const standings = table.map((u, i) => ({ rank: i + 1, id: Number(u.id), username: u.username, balance: Number(u.balance), is_bot: !!u.is_bot }));
+        const champ = standings.find((u) => !u.is_bot) || null;
+        await tx`INSERT INTO seasons (season_no, ended_at, champion_id, champion_name, champion_balance, standings)
+          VALUES (${seasonNo}, ${endedAt}, ${champ ? champ.id : null}, ${champ ? champ.username : null}, ${champ ? champ.balance : null}, ${JSON.stringify(standings)}::jsonb)`;
+        await tx`UPDATE app_state SET season_no=${seasonNo + 1} WHERE id=1`;
+        archived = { season_no: seasonNo, champion: champ ? champ.username : null };
+      }
+      await tx`UPDATE app_state SET season_end=${newEnd}, season_started=now() WHERE id=1`;
       await tx`DELETE FROM coupons`;
       await tx`UPDATE users SET balance = ${START_BALANCE}, eliminated = false, lost_badge = false, leader_ms = 0, last_ms = 0`;
       await tx`UPDATE app_state SET leader_id = NULL, leader_since = NULL, last_id = NULL, last_since = NULL WHERE id=1`;
@@ -708,7 +755,7 @@ app.post('/api/admin/reset', requireAdmin, async (req, res) => {
         await tx`UPDATE matches SET status='open', home_score=NULL, away_score=NULL, ht_home=NULL, ht_away=NULL WHERE status IN ('settled','void')`;
       }
     });
-    res.json({ ok: true });
+    res.json({ ok: true, archived, season_end: newEnd.toISOString() });
   } catch (e) { res.status(500).json({ error: String(e.message || e) }); }
 });
 

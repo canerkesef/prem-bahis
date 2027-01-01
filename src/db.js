@@ -166,6 +166,19 @@ function ensureSchema() {
       }
     });
     await backfillLostBadge();
+    // SEZONLAR: sezon numarasi + bitis tarihi (admin sifirlarken belirler) ve sampiyonlar arsivi.
+    await sql`ALTER TABLE app_state ADD COLUMN IF NOT EXISTS season_no int NOT NULL DEFAULT 1`;
+    await sql`ALTER TABLE app_state ADD COLUMN IF NOT EXISTS season_end timestamptz`;
+    await sql`ALTER TABLE app_state ADD COLUMN IF NOT EXISTS season_started timestamptz`;
+    await sql`CREATE TABLE IF NOT EXISTS seasons (
+      id bigserial PRIMARY KEY,
+      season_no int NOT NULL,
+      ended_at timestamptz NOT NULL DEFAULT now(),
+      champion_id bigint,
+      champion_name text,
+      champion_balance numeric,
+      standings jsonb
+    )`;
   })().catch((e) => {
     schemaReady = null;
     throw e;
@@ -173,4 +186,15 @@ function ensureSchema() {
   return schemaReady;
 }
 
-module.exports = { sql, ensureAdmin, ensureSchema };
+// Gecerli sezonun bitis ani: once veritabani (admin sezon sifirlarken girer), yoksa TOURNAMENT_END.
+const DEFAULT_END = process.env.TOURNAMENT_END || '2027-01-01T00:00:00+03:00';
+async function getSeason() {
+  try {
+    const [st] = await sql`SELECT season_no, season_end FROM app_state WHERE id=1`;
+    return { no: Number((st && st.season_no) || 1), end: st && st.season_end ? new Date(st.season_end).toISOString() : new Date(DEFAULT_END).toISOString() };
+  } catch (_) {
+    return { no: 1, end: new Date(DEFAULT_END).toISOString() };
+  }
+}
+
+module.exports = { sql, ensureAdmin, ensureSchema, getSeason, DEFAULT_END };
