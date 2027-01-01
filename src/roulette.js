@@ -122,7 +122,7 @@ async function state(userId) {
     recent,
     history: hist.map((h) => ({ round: Number(h.round_id), stake: Number(h.stake), back: Number(h.back), n: Number(h.n) })),
     board: board.map((b) => ({ id: Number(b.id), username: b.username, rascu: Number(b.rascu) })),
-    feed: (await feed()).items,
+    feed: (await feed(userId)).items,
   };
 }
 
@@ -146,23 +146,24 @@ async function placeBet(userId, key, stake) {
   return { ok: true };
 }
 
-// Herkesin son bahisleri (ortak akis). Ayni oyuncu+tur+hucre tek satir olarak toplanir.
+// Herkesin son bahisleri (ortak akis, ISIMSIZ). Ayni oyuncu+tur+hucre tek satir olarak toplanir.
+// Oyuncu adi/kimligi gonderilmez; yalnizca istegi yapanin kendi bahsi mi (mine) bilgisi verilir.
 // Sonucu belli olan turlarda kazanc/kayip sunucuda hesaplanir (oyuncu sayfayi acmamis olsa bile).
-async function feed(limit = 25) {
+async function feed(userId, limit = 25) {
   await ensureRouletteSchema();
   const now = Date.now();
   const cur = roundOf(now);
   const lastClosed = betsOpen(now) ? cur - 1 : cur;
-  const rows = await sql`SELECT u.id AS uid, u.username, b.round_id, b.bet_key, SUM(b.stake) AS stake, MAX(b.id) AS mid
-    FROM roulette_bets b JOIN users u ON u.id = b.user_id
-    GROUP BY u.id, u.username, b.round_id, b.bet_key
+  const rows = await sql`SELECT b.user_id AS uid, b.round_id, b.bet_key, SUM(b.stake) AS stake, MAX(b.id) AS mid
+    FROM roulette_bets b
+    GROUP BY b.user_id, b.round_id, b.bet_key
     ORDER BY mid DESC LIMIT ${limit}`;
   return {
     now,
     items: rows.map((r) => {
       const round = Number(r.round_id), stake = Number(r.stake);
       const n = round <= lastClosed ? resultFor(round) : null;
-      return { uid: Number(r.uid), user: r.username, round, key: r.bet_key, stake, n, back: n === null ? null : payout(r.bet_key, stake, n) };
+      return { mine: Number(r.uid) === Number(userId), round, key: r.bet_key, stake, n, back: n === null ? null : payout(r.bet_key, stake, n) };
     }),
   };
 }

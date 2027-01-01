@@ -479,14 +479,13 @@ async function renderRulet(el) {
   function drawLists() {
     const hide = spinRound;
     $('#rl-recent').innerHTML = st.recent.filter((x) => x.round !== hide).slice(0, 12).map((x) => `<span style="background:${rlCol(x.n)}">${x.n}</span>`).join('');
-    const esc = (x) => String(x).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
     const fd = st.feed || [];
     $('#rl-hist').innerHTML = fd.length ? fd.map((f) => {
       const wait = f.n === null || f.round === hide;
       const res = wait ? '<span class="rl-wait">⏳ bekliyor</span>'
         : f.back > 0 ? `<span class="rl-pos">+${f.back.toLocaleString('tr-TR')}</span>` : `<span class="rl-neg">−${f.stake.toLocaleString('tr-TR')}</span>`;
       const ball = wait ? '' : `<i style="background:${rlCol(f.n)}">${f.n}</i>`;
-      return `<div class="rl-hrow${f.uid === ME.id ? ' rl-me' : ''}"><span>${ball}<b>${esc(f.user)}</b> · ${rlLabel(f.key)} · ${f.stake.toLocaleString('tr-TR')}</span>${res}</div>`;
+      return `<div class="rl-hrow${f.mine ? ' rl-me' : ''}"><span>${ball}${rlLabel(f.key)} · ${f.stake.toLocaleString('tr-TR')} RASCU</span>${res}</div>`;
     }).join('') : '<div class="rl-hrow" style="color:var(--muted)">Henüz bahis yok</div>';
     $('#rl-lb').innerHTML = st.board.map((u, i) => `<div class="rl-hrow${u.id === ME.id ? ' rl-me' : ''}"><span><b>${i + 1}.</b> ${u.username}</span><span>${fmtR(u.rascu)}</span></div>`).join('');
   }
