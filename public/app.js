@@ -400,7 +400,7 @@ async function renderRulet(el) {
       </div>
       <div class="card rl-table" id="rl-table">
         <div class="rl-chips" id="rl-chips">${st.chips.map((v) => `<button class="rl-chip${v === chip ? ' sel' : ''}" data-v="${v}" style="background:${CHIP_COLORS[v] || '#3d195b'}" aria-label="${v} RASCU fiş" data-big="${v >= 1000 ? 1 : 0}">${v}</button>`).join('')}</div>
-        <p class="rl-hint">Hücreye bas: seçim balonda görünür. Basılı tutup kaydırarak düzelt, bırakınca bahis konur. Herkes aynı masada, aynı çarkı görür.</p>
+        <p class="rl-hint">Hücreye dokun, seçili fiş konur. Yanlış koyarsan "Geri al"a bas. Herkes aynı masada, aynı çarkı görür.</p>
         <div class="rl-board" id="rl-board">${rlBoardHtml()}</div>
         <div class="rl-act">
           <div class="rl-sum"><span>Bu turda masada: <b id="rl-stake">0 RASCU</b></span><button class="rl-undo" id="rl-undo" disabled>↶ Geri al</button></div>
@@ -418,7 +418,6 @@ async function renderRulet(el) {
         <li>Bahisler kapanana kadar "Geri al" son fişi iade eder. Sonuç sunucuda belirlenir, herkes aynı sayıyı görür.</li>
       </ul></div>
     </div>`;
-  if (!$('#rl-bub')) document.body.insertAdjacentHTML('beforeend', '<div class="rl-bub" id="rl-bub"></div>');
 
   const alive = () => token === RL_TOKEN && document.body.contains(el) && $('#rl-svg');
   // ---- cark fizigi ----
@@ -491,32 +490,17 @@ async function renderRulet(el) {
     busy = false; $('#rl-undo').disabled = !open || !stakeTot();
   });
 
-  // basili tut / kaydir / birak -> birakilan hucreye bahis
-  let cur = null, startXY = null, slideMode = false, holdT = null, cancelled = false;
-  const bub = $('#rl-bub');
+  // dokun -> fis konur (kaydirma sayfayi kaydirir, bahis koymaz)
+  let tStart = null, tKey = null;
   const cellAt = (x, y) => { const e = document.elementFromPoint(x, y); const c = e && e.closest('.rl-c'); return c && $('#rl-board').contains(c) ? c.dataset.k : null; };
-  function showBub(k, x, y) {
-    if (cur && cur !== k && cell(cur)) cell(cur).classList.remove('press');
-    cur = k; if (!k) { bub.classList.remove('show'); return; }
-    const c = cell(k); c.classList.add('press');
-    bub.style.left = x + 'px'; bub.style.top = y + 'px'; bub.style.background = getComputedStyle(c).backgroundColor;
-    bub.textContent = k[0] === 'n' ? k.slice(1) : rlLabel(k); bub.style.fontSize = k[0] === 'n' ? '26px' : '12px'; bub.classList.add('show');
-  }
-  function endPress(place) { clearTimeout(holdT); const k = cur; bub.classList.remove('show'); if (k && cell(k)) cell(k).classList.remove('press'); cur = null; startXY = null; slideMode = false; if (place && k) bet(k); }
+  const unpress = () => { if (tKey && cell(tKey)) cell(tKey).classList.remove('press'); };
   const B = $('#rl-board');
-  B.addEventListener('touchstart', (e) => { const t = e.touches[0]; cancelled = false; startXY = [t.clientX, t.clientY]; showBub(cellAt(t.clientX, t.clientY), t.clientX, t.clientY); holdT = setTimeout(() => { slideMode = true; }, 200); }, { passive: true });
-  B.addEventListener('touchmove', (e) => {
-    if (!startXY) return; const t = e.touches[0];
-    if (slideMode) { e.preventDefault(); showBub(cellAt(t.clientX, t.clientY), t.clientX, t.clientY); }
-    else if (Math.hypot(t.clientX - startXY[0], t.clientY - startXY[1]) > 10) { cancelled = true; endPress(false); }
-  }, { passive: false });
-  B.addEventListener('touchend', (e) => { if (!startXY) return; e.preventDefault(); endPress(!cancelled); });
-  B.addEventListener('touchcancel', () => endPress(false));
-  let md = false;
-  B.addEventListener('mousedown', (e) => { md = true; showBub(cellAt(e.clientX, e.clientY), e.clientX, e.clientY); });
-  const mm = (e) => { if (md) showBub(cellAt(e.clientX, e.clientY), e.clientX, e.clientY); };
-  const mu = () => { if (md) { md = false; endPress(true); } };
-  addEventListener('mousemove', mm); addEventListener('mouseup', mu);
+  B.addEventListener('touchstart', (e) => { const t = e.touches[0]; tStart = [t.clientX, t.clientY]; tKey = cellAt(t.clientX, t.clientY); if (tKey) cell(tKey).classList.add('press'); }, { passive: true });
+  B.addEventListener('touchmove', (e) => { if (!tStart) return; const t = e.touches[0]; if (Math.hypot(t.clientX - tStart[0], t.clientY - tStart[1]) > 10) { unpress(); tStart = null; tKey = null; } }, { passive: true });
+  B.addEventListener('touchend', (e) => { if (!tStart) return; e.preventDefault(); unpress(); const k = tKey; tStart = null; tKey = null; if (k) bet(k); });
+  B.addEventListener('touchcancel', () => { unpress(); tStart = null; tKey = null; });
+  B.addEventListener('click', (e) => { const c = e.target.closest('.rl-c'); if (c) bet(c.dataset.k); });
+  const mm = () => {}, mu = () => {};
 
   // ---- tur dongusu (sunucu saatine gore) ----
   let open = null, round = null, closing = false;

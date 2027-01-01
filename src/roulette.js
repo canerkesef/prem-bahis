@@ -8,8 +8,8 @@
 const crypto = require('crypto');
 const { sql } = require('./db');
 
-const ROUND_MS = 30000;        // 15 sn bahis + ~9 sn donus + sonuc
-const BET_MS = 15000;
+const ROUND_MS = 45000;        // 30 sn bahis + ~9 sn donus + ~6 sn sonuc
+const BET_MS = 30000;
 const RASCU_START = Number(process.env.RASCU_START || 100000);
 const CHIPS = [10, 50, 100, 500, 1000];
 const SECRET = process.env.ROULETTE_SECRET || process.env.SESSION_SECRET || 'lutfen-bu-anahtari-degistir';
@@ -57,6 +57,15 @@ function ensureRouletteSchema() {
       settled_at timestamptz
     )`;
     await sql`CREATE INDEX IF NOT EXISTS idx_rb_user_round ON roulette_bets(user_id, round_id)`;
+    // Tur suresi degistiginde eski tur numarasiyla kalmis sonuclanmamis bahisleri iade et.
+    const cur = roundOf(Date.now());
+    await sql.begin(async (tx) => {
+      const stale = await tx`SELECT id, user_id, stake FROM roulette_bets WHERE settled_at IS NULL AND round_id > ${cur + 1}`;
+      for (const b of stale) {
+        await tx`UPDATE users SET rascu = rascu + ${b.stake} WHERE id=${b.user_id}`;
+        await tx`DELETE FROM roulette_bets WHERE id=${b.id}`;
+      }
+    });
   })().catch((e) => { schemaReady = null; throw e; });
   return schemaReady;
 }
