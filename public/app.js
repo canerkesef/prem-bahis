@@ -252,6 +252,7 @@ function buildNav() {
     ['puan', 'Puan', '📊'],
     ['istatistik', 'İstatistik', '📈'],
     ['sonuclar', 'Sonuçlar', '🏁'],
+    ['rulet', 'Rulet', '🎡'],
   ];
   if (ME.is_admin) items.push(['admin', 'Admin', '⚙️']);
   $('#nav').innerHTML = items
@@ -326,10 +327,242 @@ async function render(view) {
     else if (view === 'puan') await renderPuan(el);
     else if (view === 'istatistik') await renderStats(el);
     else if (view === 'sonuclar') await renderSonuclar(el);
+    else if (view === 'rulet') await renderRulet(el);
     else if (view === 'admin') await renderAdmin(el);
   } catch (err) {
     el.innerHTML = `<div class="empty">Hata: ${err.message}</div>`;
   }
+}
+
+// ----- Rulet (RASCU; Premier Lig bakiyesinden ayri, ortak masa) -----
+const RL_ORDER = [0,32,15,19,4,21,2,25,17,34,6,27,13,36,11,30,8,23,10,5,24,16,33,1,20,14,31,9,22,18,29,7,28,12,35,3,26];
+const RL_REDS = new Set([1,3,5,7,9,12,14,16,18,19,21,23,25,27,30,32,34,36]);
+const RL_SEG = 360 / 37;
+const rlCol = (n) => n === 0 ? 'var(--rl-grn)' : RL_REDS.has(n) ? 'var(--rl-red)' : 'var(--rl-blk)';
+const rlHex = (n) => n === 0 ? '#0f8a4a' : RL_REDS.has(n) ? '#c8102e' : '#1c1930';
+const fmtR = (n) => Number(n).toLocaleString('tr-TR', { maximumFractionDigits: 0 }) + ' RASCU';
+const rlPt = (a, r) => [100 + r * Math.sin(a * Math.PI / 180), 100 - r * Math.cos(a * Math.PI / 180)];
+const RL_NAMES = { olow: '1-18', oeven: 'Çift', ored: 'Kırmızı', oblack: 'Siyah', oodd: 'Tek', ohigh: '19-36', d1: '1-12', d2: '13-24', d3: '25-36' };
+const rlLabel = (k) => k[0] === 'n' ? k.slice(1) + ' numara' : k.startsWith('col') ? 'Sıra ' + k.slice(3) + ' (2:1)' : RL_NAMES[k];
+function rlPayout(k, v, n) {
+  if (k[0] === 'n') return Number(k.slice(1)) === n ? v * 36 : 0;
+  if (n === 0) return 0;
+  if (k.startsWith('col')) return n % 3 === Number(k.slice(3)) % 3 ? v * 3 : 0;
+  if (k[0] === 'd') { const d = Number(k.slice(1)); return n > (d - 1) * 12 && n <= d * 12 ? v * 3 : 0; }
+  const m = { olow: n <= 18, ohigh: n >= 19, oeven: n % 2 === 0, oodd: n % 2 === 1, ored: RL_REDS.has(n), oblack: !RL_REDS.has(n) };
+  return m[k] ? v * 2 : 0;
+}
+let RL_TOKEN = 0;
+
+function rlWheelSvg() {
+  const ring = (i, R, r) => {
+    const a0 = i * RL_SEG - RL_SEG / 2, a1 = i * RL_SEG + RL_SEG / 2;
+    const [x0, y0] = rlPt(a0, R), [x1, y1] = rlPt(a1, R), [x2, y2] = rlPt(a1, r), [x3, y3] = rlPt(a0, r);
+    return `M${x0} ${y0}A${R} ${R} 0 0 1 ${x1} ${y1}L${x2} ${y2}A${r} ${r} 0 0 0 ${x3} ${y3}Z`;
+  };
+  const dia = [0,1,2,3,4,5,6,7].map((k) => { const a = k * 45 + 22.5, [x, y] = rlPt(a, 85.5); return `<rect x="${x - 1.6}" y="${y - 2.6}" width="3.2" height="5.2" fill="#e8c96a" transform="rotate(${a} ${x} ${y})"/>`; }).join('');
+  return `<circle cx="100" cy="100" r="99.5" fill="#2e1a0c"/><circle cx="100" cy="100" r="96" fill="#7a4a22"/>
+    <circle cx="100" cy="100" r="93" fill="none" stroke="#9a6233" stroke-width="2"/><circle cx="100" cy="100" r="82" fill="#3b2212"/>${dia}
+    <g id="rl-wheel">${RL_ORDER.map((n, i) => `<path d="${ring(i, 81, 69)}" fill="${rlHex(n)}" stroke="#d8c38a" stroke-width=".5"/><path d="${ring(i, 69, 59)}" fill="${rlHex(n)}" opacity=".78" stroke="#d8c38a" stroke-width=".9"/><text x="100" y="27.6" fill="#fff" font-size="6.6" font-weight="700" text-anchor="middle" transform="rotate(${i * RL_SEG} 100 100)">${n}</text>`).join('')}
+    <circle cx="100" cy="100" r="59" fill="#4a2a63"/><circle cx="100" cy="100" r="44" fill="#3d195b" stroke="#d8c38a" stroke-width="1.5"/>
+    ${[0,1,2,3].map((k) => `<rect x="98" y="66" width="4" height="68" rx="2" fill="#d8c38a" transform="rotate(${k * 45} 100 100)"/>`).join('')}
+    <circle cx="100" cy="100" r="8" fill="#e8c96a"/></g>
+    <circle id="rl-ball" r="3.5" cx="-10" cy="-10" fill="#fdfdfd" stroke="#8d8d8d" stroke-width=".7"/>`;
+}
+
+function rlBoardHtml() {
+  const pos = (c, r1, r2) => `grid-column:${c};grid-row:${r1}/${r2 || r1 + 1}`;
+  let h = `<div class="rl-c" data-k="n0" style="background:var(--rl-grn);${pos('3/6', 1)}">0</div>`;
+  for (let r = 1; r <= 12; r++) for (let c = 1; c <= 3; c++) { const n = 3 * (r - 1) + c; h += `<div class="rl-c" data-k="n${n}" style="background:${rlCol(n)};${pos(c + 2, r + 1)}">${n}</div>`; }
+  for (let c = 1; c <= 3; c++) h += `<div class="rl-c rl-side" data-k="col${c}" style="${pos(c + 2, 14)}">2:1</div>`;
+  ['d1', 'd2', 'd3'].forEach((k, i) => { h += `<div class="rl-c rl-side rl-vert" data-k="${k}" style="${pos(2, 2 + i * 4, 6 + i * 4)}">${RL_NAMES[k]}</div>`; });
+  ['olow', 'oeven', 'ored', 'oblack', 'oodd', 'ohigh'].forEach((k, i) => {
+    h += `<div class="rl-c rl-side rl-vert" data-k="${k}" style="${pos(1, 2 + i * 2, 4 + i * 2)};${k === 'ored' ? 'background:var(--rl-red)' : k === 'oblack' ? 'background:var(--rl-blk)' : ''}">${RL_NAMES[k]}</div>`;
+  });
+  return h;
+}
+
+async function renderRulet(el) {
+  const token = ++RL_TOKEN;
+  let st = await api('/roulette/state');
+  let offset = st.now - Date.now();
+  const sNow = () => Date.now() + offset;
+  const CHIP_COLORS = { 10: '#6b6880', 50: '#3d195b', 100: '#e90052', 500: '#0f8a4a', 1000: '#1c1930' };
+  let chip = st.chips.includes(100) ? 100 : st.chips[0];
+  el.innerHTML = `
+    <div class="rl">
+      <div class="disclaimer">🎡 Rulet, Premier Lig bakiyesinden <b>ayrı</b> bir sanal puanla oynanır: <b>RASCU</b>. Sıralamayı ve ASCU bakiyesini etkilemez.</div>
+      <div class="card rl-top">
+        <div class="rl-bal"><span>Rulet bakiyen</span><b id="rl-rascu">${fmtR(st.rascu)}</b></div>
+        <div class="rl-wheelbox"><svg viewBox="0 0 200 200" id="rl-svg" aria-label="Rulet çarkı">${rlWheelSvg()}</svg></div>
+        <div class="rl-res" id="rl-res">Çark dönüyor</div>
+        <div class="rl-recent" id="rl-recent"></div>
+      </div>
+      <div class="card rl-table" id="rl-table">
+        <div class="rl-chips" id="rl-chips">${st.chips.map((v) => `<button class="rl-chip${v === chip ? ' sel' : ''}" data-v="${v}" style="background:${CHIP_COLORS[v] || '#3d195b'}" aria-label="${v} RASCU fiş" data-big="${v >= 1000 ? 1 : 0}">${v}</button>`).join('')}</div>
+        <p class="rl-hint">Hücreye bas: seçim balonda görünür. Basılı tutup kaydırarak düzelt, bırakınca bahis konur. Herkes aynı masada, aynı çarkı görür.</p>
+        <div class="rl-board" id="rl-board">${rlBoardHtml()}</div>
+        <div class="rl-act">
+          <div class="rl-sum"><span>Bu turda masada: <b id="rl-stake">0 RASCU</b></span><button class="rl-undo" id="rl-undo" disabled>↶ Geri al</button></div>
+          <div class="rl-blist" id="rl-blist"></div>
+          <div class="rl-cd" id="rl-cd"><span class="rl-num" id="rl-cdN">●</span><div class="rl-txt"><span id="rl-cdT">Masa hazırlanıyor</span><div class="rl-bar"><i id="rl-cdB"></i></div></div></div>
+        </div>
+      </div>
+      <div class="card"><h3>Son turların</h3><div id="rl-hist"></div></div>
+      <div class="card"><h3>Rulet sıralaması</h3><div id="rl-lb"></div></div>
+      <div class="card rl-rules"><h3>Rulet kuralları</h3><ul>
+        <li>Herkes <b>${fmtR(st.start)}</b> ile başlar. RASCU, Premier Lig ASCU bakiyesinden ayrıdır; yeni sezonda sıfırlanır.</li>
+        <li>Turlar otomatik: <b>${st.bet_ms / 1000} sn</b> bahis süresi, süre bitince sayfa çarka kayar ve top atılır.</li>
+        <li>Fişler ${st.chips.join(', ')} RASCU. Aynı hücreye üst üste fiş konabilir.</li>
+        <li>Avrupa ruleti (tek sıfır). Sayı 35 katı, sıra (2:1) ve düzine 2 katı, renk/tek-çift/yarı 1 katı öder. 0 gelirse dış bahisler kaybeder.</li>
+        <li>Bahisler kapanana kadar "Geri al" son fişi iade eder. Sonuç sunucuda belirlenir, herkes aynı sayıyı görür.</li>
+      </ul></div>
+    </div>`;
+  if (!$('#rl-bub')) document.body.insertAdjacentHTML('beforeend', '<div class="rl-bub" id="rl-bub"></div>');
+
+  const alive = () => token === RL_TOKEN && document.body.contains(el) && $('#rl-svg');
+  // ---- cark fizigi ----
+  let wA = 0, boost = 0, boostAt = 0, spin = null, ballPhi = null, ballR = 0, last = performance.now();
+  const reduce = matchMedia('(prefers-reduced-motion:reduce)').matches;
+  function frame(now) {
+    if (!alive()) return;
+    const dt = Math.min(0.05, (now - last) / 1000); last = now;
+    wA = (wA + (reduce ? 0 : 22 + boost * Math.exp(-(now - boostAt) / 4500)) * dt) % 360;
+    if (spin) {
+      const x = Math.min((now - spin.t0) / (spin.T * 1000), 1), e = 1 - (1 - x) ** 3;
+      let phi = spin.phi0 + spin.d * e, r;
+      if (x < 0.6) r = 89 + Math.sin(x * 90) * 0.6;
+      else if (x < 0.86) { const s = (x - 0.6) / 0.26; r = 65.5 + 23.5 * (1 - s) ** 1.5 + Math.abs(Math.sin(s * Math.PI * 4)) * 5 * (1 - s); phi += 7 * Math.sin(s * Math.PI * 3) * (1 - s); }
+      else r = 65.5;
+      ballPhi = phi; ballR = r;
+      if (x >= 1) { ballPhi = spin.end; const f = spin.done; spin = null; f(); }
+    }
+    const b = $('#rl-ball');
+    if (ballPhi === null) { b.setAttribute('cx', -10); b.setAttribute('cy', -10); }
+    else { const [x, y] = rlPt(wA + ballPhi, ballR); b.setAttribute('cx', x); b.setAttribute('cy', y); }
+    $('#rl-wheel').style.transform = `rotate(${wA}deg)`;
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+  const launch = (n, T) => new Promise((done) => {
+    const end = RL_ORDER.indexOf(n) * RL_SEG;
+    if (T < 0.4) { ballPhi = end; ballR = 65.5; return done(); }
+    const phi0 = 210 - wA;
+    boost = 70; boostAt = performance.now();
+    spin = { t0: performance.now(), T: reduce ? 0.3 : T, phi0, d: -((((phi0 - end) % 360) + 360) % 360) - Math.max(2, Math.round(T * 0.8)) * 360, end, done };
+  });
+
+  // ---- masa / bahisler ----
+  let bets = {}, busy = false, shownRascu = st.rascu, spinRound = null;
+  const stakeTot = () => Object.values(bets).reduce((a, b) => a + b, 0);
+  const cell = (k) => $(`#rl-board [data-k="${k}"]`);
+  function drawBets() {
+    $$('#rl-board .rl-c b').forEach((x) => x.remove());
+    for (const [k, v] of Object.entries(bets)) { const c = cell(k); if (c) c.insertAdjacentHTML('beforeend', `<b>${v.toLocaleString('tr-TR')}</b>`); }
+    $('#rl-stake').textContent = fmtR(stakeTot());
+    $('#rl-blist').innerHTML = Object.entries(bets).map(([k, v]) => `<span>${rlLabel(k)} · ${v.toLocaleString('tr-TR')}</span>`).join('');
+  }
+  const setRascu = (v) => { shownRascu = v; $('#rl-rascu').textContent = fmtR(v); };
+  function drawLists() {
+    const hide = spinRound;
+    $('#rl-recent').innerHTML = st.recent.filter((x) => x.round !== hide).slice(0, 12).map((x) => `<span style="background:${rlCol(x.n)}">${x.n}</span>`).join('');
+    const hs = st.history.filter((h) => h.round !== hide);
+    $('#rl-hist').innerHTML = hs.length ? hs.map((h) => { const net = h.back - h.stake; return `<div class="rl-hrow"><span><i style="background:${rlCol(h.n)}">${h.n}</i>${fmtR(h.stake)} oynandı</span><span class="${net >= 0 ? 'rl-pos' : 'rl-neg'}">${net >= 0 ? '+' : '−'}${Math.abs(net).toLocaleString('tr-TR')}</span></div>`; }).join('') : '<div class="rl-hrow" style="color:var(--muted)">Henüz oynamadın</div>';
+    $('#rl-lb').innerHTML = st.board.map((u, i) => `<div class="rl-hrow${u.id === ME.id ? ' rl-me' : ''}"><span><b>${i + 1}.</b> ${u.username}</span><span>${fmtR(u.rascu)}</span></div>`).join('');
+  }
+  function applyState(s, keepBal) {
+    offset = s.now - Date.now(); st = s; bets = { ...s.bets }; drawBets(); drawLists();
+    if (!keepBal) setRascu(s.rascu);
+  }
+  applyState(st);
+  $('#rl-chips').addEventListener('click', (e) => { const b = e.target.closest('.rl-chip'); if (!b) return; chip = Number(b.dataset.v); $$('#rl-chips .rl-chip').forEach((c) => c.classList.toggle('sel', c === b)); });
+  async function bet(k) {
+    if (!open) return toast('Bahisler kapandı, yeni turu bekleyin', true);
+    if (shownRascu < chip) return toast('Yetersiz RASCU', true);
+    if (busy) return; busy = true;
+    bets[k] = (bets[k] || 0) + chip; drawBets(); setRascu(shownRascu - chip); // aninda goster
+    try { applyState(await api('/roulette/bet', { method: 'POST', body: { key: k, stake: chip } })); if (navigator.vibrate) try { navigator.vibrate(12); } catch (_) {} }
+    catch (e) { toast(e.message, true); try { applyState(await api('/roulette/state')); } catch (_) {} }
+    busy = false; $('#rl-undo').disabled = !open || !stakeTot();
+  }
+  $('#rl-undo').addEventListener('click', async () => {
+    if (busy || !open) return; busy = true;
+    try { applyState(await api('/roulette/undo', { method: 'POST' })); } catch (e) { toast(e.message, true); }
+    busy = false; $('#rl-undo').disabled = !open || !stakeTot();
+  });
+
+  // basili tut / kaydir / birak -> birakilan hucreye bahis
+  let cur = null, startXY = null, slideMode = false, holdT = null, cancelled = false;
+  const bub = $('#rl-bub');
+  const cellAt = (x, y) => { const e = document.elementFromPoint(x, y); const c = e && e.closest('.rl-c'); return c && $('#rl-board').contains(c) ? c.dataset.k : null; };
+  function showBub(k, x, y) {
+    if (cur && cur !== k && cell(cur)) cell(cur).classList.remove('press');
+    cur = k; if (!k) { bub.classList.remove('show'); return; }
+    const c = cell(k); c.classList.add('press');
+    bub.style.left = x + 'px'; bub.style.top = y + 'px'; bub.style.background = getComputedStyle(c).backgroundColor;
+    bub.textContent = k[0] === 'n' ? k.slice(1) : rlLabel(k); bub.style.fontSize = k[0] === 'n' ? '26px' : '12px'; bub.classList.add('show');
+  }
+  function endPress(place) { clearTimeout(holdT); const k = cur; bub.classList.remove('show'); if (k && cell(k)) cell(k).classList.remove('press'); cur = null; startXY = null; slideMode = false; if (place && k) bet(k); }
+  const B = $('#rl-board');
+  B.addEventListener('touchstart', (e) => { const t = e.touches[0]; cancelled = false; startXY = [t.clientX, t.clientY]; showBub(cellAt(t.clientX, t.clientY), t.clientX, t.clientY); holdT = setTimeout(() => { slideMode = true; }, 200); }, { passive: true });
+  B.addEventListener('touchmove', (e) => {
+    if (!startXY) return; const t = e.touches[0];
+    if (slideMode) { e.preventDefault(); showBub(cellAt(t.clientX, t.clientY), t.clientX, t.clientY); }
+    else if (Math.hypot(t.clientX - startXY[0], t.clientY - startXY[1]) > 10) { cancelled = true; endPress(false); }
+  }, { passive: false });
+  B.addEventListener('touchend', (e) => { if (!startXY) return; e.preventDefault(); endPress(!cancelled); });
+  B.addEventListener('touchcancel', () => endPress(false));
+  let md = false;
+  B.addEventListener('mousedown', (e) => { md = true; showBub(cellAt(e.clientX, e.clientY), e.clientX, e.clientY); });
+  const mm = (e) => { if (md) showBub(cellAt(e.clientX, e.clientY), e.clientX, e.clientY); };
+  const mu = () => { if (md) { md = false; endPress(true); } };
+  addEventListener('mousemove', mm); addEventListener('mouseup', mu);
+
+  // ---- tur dongusu (sunucu saatine gore) ----
+  let open = null, round = null, closing = false;
+  async function onClose(r) {
+    closing = true; spinRound = r;
+    const placed = { ...bets }, stk = stakeTot();
+    let s; try { s = await api('/roulette/state'); } catch (_) { closing = false; return; }
+    if (!alive()) return;
+    applyState(s, true); bets = placed; drawBets(); drawLists();
+    const n = s.spin ? s.spin.n : null; if (n === null) { closing = false; return; }
+    if (stk) scrollTo({ top: 0, behavior: reduce ? 'auto' : 'smooth' }); else if (scrollY < 400) scrollTo({ top: 0, behavior: 'smooth' });
+    $('#rl-res').textContent = 'Dönüyor…';
+    const inR = sNow() - r * st.round_ms, T = Math.min(9, (st.bet_ms + 9000 - inR) / 1000);
+    await launch(n, T);
+    if (!alive()) return;
+    let back = 0; for (const [k, v] of Object.entries(placed)) back += rlPayout(k, v, n);
+    $('#rl-res').innerHTML = `<span class="rl-n" style="background:${rlCol(n)}">${n}</span>${n === 0 ? 'Yeşil' : RL_REDS.has(n) ? 'Kırmızı' : 'Siyah'}` + (stk ? (back ? `<span class="rl-w">+${back.toLocaleString('tr-TR')} RASCU döndü (net ${back - stk >= 0 ? '+' : '−'}${Math.abs(back - stk).toLocaleString('tr-TR')})</span>` : `<span class="rl-l">Bu tur kazanamadın (−${stk.toLocaleString('tr-TR')})</span>`) : '');
+    const c = cell('n' + n); if (c) c.classList.add('hit');
+    if (stk) toast(back ? `Kazandın! ${back.toLocaleString('tr-TR')} RASCU döndü 🎉` : `Kaybettin · ${n}`, !back);
+    spinRound = null; setRascu(s.rascu); drawLists(); closing = false;
+  }
+  async function onOpen() {
+    ballPhi = null; $$('#rl-board .rl-c.hit').forEach((x) => x.classList.remove('hit'));
+    $('#rl-res').textContent = 'Bahisler açık';
+    try { const s = await api('/roulette/state'); if (alive()) applyState(s); } catch (_) {}
+  }
+  function tick() {
+    if (!alive()) { removeEventListener('mousemove', mm); removeEventListener('mouseup', mu); return; }
+    const t = sNow(), r = Math.floor(t / st.round_ms), inR = t - r * st.round_ms, isOpen = inR < st.bet_ms;
+    const cd = $('#rl-cd');
+    if (isOpen) {
+      const left = Math.ceil((st.bet_ms - inR) / 1000);
+      $('#rl-cdN').textContent = left; $('#rl-cdB').style.width = ((st.bet_ms - inR) / st.bet_ms * 100) + '%';
+      cd.className = 'rl-cd' + (left <= 3 ? ' last' : ''); $('#rl-cdT').textContent = left <= 3 ? 'Son bahisler!' : 'Bahisler açık';
+    } else {
+      cd.className = 'rl-cd closed'; $('#rl-cdN').textContent = Math.ceil((st.round_ms - inR) / 1000);
+      $('#rl-cdT').textContent = 'Bahisler kapandı · yeni tur ' + Math.ceil((st.round_ms - inR) / 1000) + ' sn sonra'; $('#rl-cdB').style.width = '0%';
+    }
+    $('#rl-table').classList.toggle('closed', !isOpen);
+    if (round !== null && r !== round && isOpen) onOpen();
+    if (!isOpen && (open !== false || round !== r) && !closing) onClose(r);
+    open = isOpen; round = r;
+    $('#rl-undo').disabled = !open || !stakeTot() || busy;
+    setTimeout(tick, 250);
+  }
+  tick();
 }
 
 // ----- Bülten -----
@@ -1584,8 +1817,8 @@ async function renderAdmin(el) {
       <h3>🔄 Sezonu Bitir & Yeni Sezonu Başlat</h3>
       <p style="color:var(--muted);font-size:13px;line-height:1.5;margin-bottom:12px">
         Önce biten sezonun sıralaması arşivlenir ve <b>en yüksek bakiyeli oyuncu sezon şampiyonu</b> olarak kaydedilir
-        (Oyuncular sayfasında "Son Şampiyon" olarak görünür). Ardından tüm kuponlar silinir ve
-        <b>herkesin bakiyesi ${fmtTL(CONFIG.start_balance)}</b> olur. Kullanıcı hesapları <b>silinmez</b>. Geri alınamaz.
+        (Oyuncular sayfasında "Son Şampiyon" olarak görünür). Ardından tüm kuponlar silinir,
+        <b>herkesin bakiyesi ${fmtTL(CONFIG.start_balance)}</b> olur ve rulet bakiyeleri <b>100.000 RASCU</b>'ya döner. Kullanıcı hesapları <b>silinmez</b>. Geri alınamaz.
       </p>
       <label style="display:block;font-size:13px;color:var(--muted);margin-bottom:12px">
         Yeni sezonun bitiş tarihi (Premier Lig son maç günü)

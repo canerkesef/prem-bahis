@@ -12,6 +12,7 @@ const { settleMatch, voidMatch, applyHalfTime } = require('../src/settle');
 const { generatePending, apiFootballDiag, regenerateReports, fplLeaderboards, fplFixtureGoals, fplGoalsFor, fplGameweeks } = require('../src/aiReport');
 const { botSync } = require('../src/bot');
 const { computeMarkets } = require('../src/odds-derive');
+const roulette = require('../src/roulette');
 
 const app = express();
 const SECRET = process.env.SESSION_SECRET || 'lutfen-bu-anahtari-degistir';
@@ -705,6 +706,26 @@ app.post('/api/admin/coupons/:id/cancel', requireAdmin, async (req, res) => {
   } catch (e) { res.status(500).json({ error: String(e.message || e) }); }
 });
 
+// ================= RULET (RASCU, ASCU'dan ayri) =================
+app.get('/api/roulette/state', requireAuth, async (req, res) => {
+  try { res.json(await roulette.state(req.user.id)); }
+  catch (e) { res.status(500).json({ error: String(e.message || e) }); }
+});
+app.post('/api/roulette/bet', requireAuth, async (req, res) => {
+  try {
+    const r = await roulette.placeBet(req.user.id, String(req.body.key || ''), Number(req.body.stake));
+    if (r.error) return res.status(400).json(r);
+    res.json(await roulette.state(req.user.id));
+  } catch (e) { res.status(500).json({ error: String(e.message || e) }); }
+});
+app.post('/api/roulette/undo', requireAuth, async (req, res) => {
+  try {
+    const r = await roulette.undoBet(req.user.id);
+    if (r.error) return res.status(400).json(r);
+    res.json(await roulette.state(req.user.id));
+  } catch (e) { res.status(500).json({ error: String(e.message || e) }); }
+});
+
 // Gecmis sezonlar ve sampiyonlari (en yeni once).
 app.get('/api/seasons', requireAuth, async (req, res) => {
   try {
@@ -729,6 +750,7 @@ app.post('/api/admin/reset', requireAdmin, async (req, res) => {
     const newEnd = new Date(endDay + 'T23:59:59+03:00');
     if (!(newEnd.getTime() > Date.now())) return res.status(400).json({ error: 'Bitis tarihi gelecekte olmali.' });
     let archived = null;
+    await roulette.ensureRouletteSchema();
     await sql.begin(async (tx) => {
       // Biten sezonu arsivle: sampiyon = en yuksek bakiyeli oyuncu (bot haric).
       // Yalnizca sezonda kupon oynandiysa (cift basmada bos sezon arsivlenmez).
@@ -749,6 +771,9 @@ app.post('/api/admin/reset', requireAdmin, async (req, res) => {
       }
       await tx`UPDATE app_state SET season_end=${newEnd}, season_started=now() WHERE id=1`;
       await tx`DELETE FROM coupons`;
+      // Rulet de yeni sezonda sifirlanir (RASCU baslangic bakiyesi).
+      await tx`DELETE FROM roulette_bets`;
+      await tx`UPDATE users SET rascu = ${roulette.RASCU_START}`;
       await tx`UPDATE users SET balance = ${START_BALANCE}, eliminated = false, lost_badge = false, leader_ms = 0, last_ms = 0`;
       await tx`UPDATE app_state SET leader_id = NULL, leader_since = NULL, last_id = NULL, last_since = NULL WHERE id=1`;
       if (alsoMatches) {
