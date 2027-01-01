@@ -18,6 +18,11 @@ const REDS = new Set([1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32,
 const roundOf = (t) => Math.floor(t / ROUND_MS);
 const roundStart = (r) => r * ROUND_MS;
 const betsOpen = (t) => t - roundStart(roundOf(t)) < BET_MS;
+// Ag gecikmesi payi: kapanistan hemen once dokunulan fisler sunucuya gec ulassa da kabul edilir.
+// Sonuc, bu pay dolmadan hicbir yerde gosterilmez (kimse sonucu gorup gec bahis yapamaz).
+const GRACE_MS = 3500;
+const ACCEPT_MS = BET_MS + 3000; // bu ana kadar gelen istekler kabul (sonuc GRACE dolunca acilir)
+const lastRevealed = (t) => { const c = roundOf(t); return t - roundStart(c) >= BET_MS + GRACE_MS ? c : c - 1; };
 
 function resultFor(roundId) {
   const h = crypto.createHmac('sha256', SECRET).update('rulet:' + roundId).digest();
@@ -56,6 +61,8 @@ function ensureRouletteSchema() {
       created_at timestamptz NOT NULL DEFAULT now(),
       settled_at timestamptz
     )`;
+    await sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS rl_round bigint`;
+    await sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS rl_seq bigint`;
     await sql`CREATE INDEX IF NOT EXISTS idx_rb_user_round ON roulette_bets(user_id, round_id)`;
     // Tur suresi degistiginde eski tur numarasiyla kalmis sonuclanmamis bahisleri iade et.
     const cur = roundOf(Date.now());
@@ -72,8 +79,7 @@ function ensureRouletteSchema() {
 
 // Oyuncunun bahisleri kapanmis turlardaki bahislerini sonuclandirir.
 async function settleUser(tx, userId, now) {
-  const cur = roundOf(now);
-  const lastClosed = betsOpen(now) ? cur - 1 : cur;
+  const lastClosed = lastRevealed(now);
   const open = await tx`SELECT id, round_id, bet_key, stake FROM roulette_bets
     WHERE user_id=${userId} AND settled_at IS NULL AND round_id <= ${lastClosed}`;
   let total = 0;
@@ -91,7 +97,7 @@ async function state(userId) {
   const now = Date.now();
   const cur = roundOf(now);
   // Biten turlarin TUM oyuncular icin sonuclandirilmasi (siralama herkes icin guncel kalsin).
-  const lastClosedAll = betsOpen(now) ? cur - 1 : cur;
+  const lastClosedAll = lastRevealed(now);
   const waiting = await sql`SELECT DISTINCT user_id FROM roulette_bets WHERE settled_at IS NULL AND round_id <= ${lastClosedAll}`;
   const ids = new Set([userId, ...waiting.map((w) => Number(w.user_id))]);
   for (const id of ids) {
@@ -105,7 +111,7 @@ async function state(userId) {
   const order = await sql`SELECT bet_key, stake FROM roulette_bets WHERE user_id=${userId} AND round_id=${cur} ORDER BY id`;
   const open = betsOpen(now);
   // Son 12 turun sonuclari (kapanmis turlar). Donmekte olan turun sonucu da "spin" olarak verilir.
-  const lastClosed = open ? cur - 1 : cur;
+  const lastClosed = lastRevealed(now);
   const recent = [];
   for (let r = lastClosed; r > lastClosed - 12; r--) recent.push({ round: r, n: resultFor(r) });
   // Oyuncunun son turlari (ozet).
@@ -115,7 +121,7 @@ async function state(userId) {
   const board = await sql`SELECT id, username, rascu FROM users WHERE status='approved' AND COALESCE(is_bot,false)=false ORDER BY rascu DESC, id ASC LIMIT 10`;
   return {
     now, round: cur, round_start: roundStart(cur), round_ms: ROUND_MS, bet_ms: BET_MS, open,
-    spin: open ? null : { round: cur, n: resultFor(cur) },
+    spin: lastClosed === cur ? { round: cur, n: resultFor(cur) } : null,
     rascu: Number(u.rascu), chips: CHIPS, start: RASCU_START,
     bets: Object.fromEntries(mine.map((b) => [b.bet_key, Number(b.s)])),
     bet_list: order.map((b) => [b.bet_key, Number(b.stake)]),
@@ -129,7 +135,7 @@ async function state(userId) {
 async function placeBet(userId, key, stake) {
   await ensureRouletteSchema();
   const now = Date.now();
-  if (!betsOpen(now)) return { error: 'Bahisler kapandı, yeni turu bekleyin.' };
+  if (now - roundStart(roundOf(now)) >= ACCEPT_MS) return { error: 'Bahisler kapandı, yeni turu bekleyin.' };
   if (!validKey(key)) return { error: 'Geçersiz bahis.' };
   if (!CHIPS.includes(stake)) return { error: 'Geçersiz fiş.' };
   const cur = roundOf(now);
@@ -146,14 +152,53 @@ async function placeBet(userId, key, stake) {
   return { ok: true };
 }
 
+// Masadaki bahislerin TAMAMI gonderilir (ornek: {ored: 3000, n17: 500}); sunucu bu turdaki bahisleri
+// tam olarak buna esitler. Her istekte artan bir sira no (seq) vardir: istekler ayni anda yola cikabilir,
+// gec ulasan ESKI istek yok sayilir. Boylece yavas agda da hizli dokunuslarin hicbiri kaybolmaz.
+async function setBets(userId, round, seq, desired) {
+  await ensureRouletteSchema();
+  const now = Date.now();
+  const cur = roundOf(now);
+  if (Number(round) !== cur || now - roundStart(cur) >= ACCEPT_MS) return { error: 'Bahisler kapandı, yeni turu bekleyin.', closed: true };
+  seq = Number(seq);
+  if (!Number.isSafeInteger(seq) || seq <= 0) return { error: 'Geçersiz istek.' };
+  if (!desired || typeof desired !== 'object' || Array.isArray(desired)) return { error: 'Geçersiz bahis.' };
+  const want = {}; let spend = 0;
+  const ents = Object.entries(desired);
+  if (ents.length > 60) return { error: 'Geçersiz bahis.' };
+  for (const [k, v0] of ents) {
+    const v = Number(v0);
+    if (!validKey(k) || !Number.isSafeInteger(v) || v < 0 || v % 10 !== 0 || v > 100000000) return { error: 'Geçersiz bahis.' };
+    if (v > 0) { want[k] = v; spend += v; }
+  }
+  let out = null, err = null;
+  await sql.begin(async (tx) => {
+    await tx`SELECT pg_advisory_xact_lock(${userId})`;
+    await settleUser(tx, userId, now);
+    const [u] = await tx`SELECT rascu, rl_round, rl_seq FROM users WHERE id=${userId} FOR UPDATE`;
+    const mineNow = async () => Object.fromEntries((await tx`SELECT bet_key, SUM(stake) AS s FROM roulette_bets WHERE user_id=${userId} AND round_id=${cur} GROUP BY bet_key`).map((b) => [b.bet_key, Number(b.s)]));
+    if (Number(u.rl_round) === cur && u.rl_seq !== null && seq <= Number(u.rl_seq)) { // daha yeni bir istek zaten islendi
+      out = { ok: true, stale: true, now, round: cur, seq, rascu: Number(u.rascu), bets: await mineNow() };
+      return;
+    }
+    const [c] = await tx`SELECT COALESCE(SUM(stake),0) AS s FROM roulette_bets WHERE user_id=${userId} AND round_id=${cur} AND settled_at IS NULL`;
+    const bal = Number(u.rascu) + Number(c.s) - spend;
+    if (bal < 0) { err = 'Yetersiz RASCU.'; return; }
+    await tx`DELETE FROM roulette_bets WHERE user_id=${userId} AND round_id=${cur} AND settled_at IS NULL`;
+    for (const [k, v] of Object.entries(want)) await tx`INSERT INTO roulette_bets (user_id, round_id, bet_key, stake) VALUES (${userId}, ${cur}, ${k}, ${v})`;
+    await tx`UPDATE users SET rascu=${bal}, rl_round=${cur}, rl_seq=${seq} WHERE id=${userId}`;
+    out = { ok: true, now, round: cur, seq, rascu: bal, bets: want };
+  });
+  return err ? { error: err } : out;
+}
+
 // Herkesin son bahisleri (ortak akis, ISIMSIZ). Ayni oyuncu+tur+hucre tek satir olarak toplanir.
 // Oyuncu adi/kimligi gonderilmez; yalnizca istegi yapanin kendi bahsi mi (mine) bilgisi verilir.
 // Sonucu belli olan turlarda kazanc/kayip sunucuda hesaplanir (oyuncu sayfayi acmamis olsa bile).
 async function feed(userId, limit = 25) {
   await ensureRouletteSchema();
   const now = Date.now();
-  const cur = roundOf(now);
-  const lastClosed = betsOpen(now) ? cur - 1 : cur;
+  const lastClosed = lastRevealed(now);
   const rows = await sql`SELECT b.user_id AS uid, b.round_id, b.bet_key, SUM(b.stake) AS stake, MAX(b.id) AS mid
     FROM roulette_bets b
     GROUP BY b.user_id, b.round_id, b.bet_key
@@ -172,7 +217,7 @@ async function feed(userId, limit = 25) {
 async function undoBet(userId) {
   await ensureRouletteSchema();
   const now = Date.now();
-  if (!betsOpen(now)) return { error: 'Bahisler kapandı, geri alınamaz.' };
+  if (now - roundStart(roundOf(now)) >= ACCEPT_MS) return { error: 'Bahisler kapandı, geri alınamaz.' };
   const cur = roundOf(now);
   let done = false;
   await sql.begin(async (tx) => {
@@ -186,4 +231,4 @@ async function undoBet(userId) {
   return done ? { ok: true } : { error: 'Geri alınacak bahis yok.' };
 }
 
-module.exports = { ensureRouletteSchema, state, feed, placeBet, undoBet, RASCU_START, resultFor, payout, ROUND_MS, BET_MS };
+module.exports = { ensureRouletteSchema, state, feed, placeBet, undoBet, setBets, RASCU_START, resultFor, payout, ROUND_MS, BET_MS };

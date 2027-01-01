@@ -768,6 +768,13 @@ app.post('/api/roulette/bet', requireAuth, async (req, res) => {
     res.json(await roulette.state(req.user.id));
   } catch (e) { res.status(500).json({ error: String(e.message || e) }); }
 });
+app.post('/api/roulette/set', requireAuth, async (req, res) => {
+  try {
+    const r = await roulette.setBets(req.user.id, req.body.round, req.body.seq, req.body.bets);
+    if (r.error) return res.status(400).json(r);
+    res.json(r);
+  } catch (e) { res.status(500).json({ error: String(e.message || e) }); }
+});
 app.post('/api/roulette/undo', requireAuth, async (req, res) => {
   try {
     const r = await roulette.undoBet(req.user.id);

@@ -1273,41 +1273,50 @@ async function renderRulet(el) {
     }).join('') : '<div class="rl-hrow" style="color:var(--muted)">Henüz bahis yok</div>';
     $('#rl-lb').innerHTML = st.board.map((u, i) => `<div class="rl-hrow${u.id === ME.id ? ' rl-me' : ''}"><span><b>${i + 1}.</b> ${u.username}</span><span>${fmtR(u.rascu)}</span></div>`).join('');
   }
+  // Saat farki: kucuk ag dalgalanmalarinda geri sayim ileri-geri ziplamasin ("Bahisler kapandi" yazisi
+  // gorunup kaybolmasin); yalnizca belirgin fark olursa duzelt.
+  function setOffset(srvNow) { const o = srvNow - Date.now(); if (Math.abs(o - offset) > 1500) offset = o; }
   function applyState(s, keepBal) {
-    offset = s.now - Date.now(); st = s; bets = { ...s.bets }; stack = (s.bet_list || []).map((x) => x.slice()); drawBets(); drawLists();
+    setOffset(s.now); st = s; bets = { ...s.bets }; stack = (s.bet_list || []).map((x) => x.slice()); drawBets(); drawLists();
     if (!keepBal) setRascu(s.rascu);
   }
   applyState(st);
   $('#rl-chips').addEventListener('click', (e) => { const b = e.target.closest('.rl-chip'); if (!b) return; chip = Number(b.dataset.v); $$('#rl-chips .rl-chip').forEach((c) => c.classList.toggle('sel', c === b)); });
-  // Ard arda dokunuslar: her dokunus ANINDA tutara eklenir, istekler sirayla gonderilir.
-  const queue = []; let sending = false;
+  // Ard arda dokunuslar: her dokunus ANINDA tutara eklenir. Sunucuya masadaki bahislerin TAMAMI
+  // gonderilir (sira no ile); istekler birbirini beklemez, en son gonderilen gecerli olur.
+  // Yavas agda da kapanistan hemen once yapilan dokunuslar kaybolmaz.
+  let seqBase = Date.now() * 100, seqN = 0, lastSent = 0, inflight = 0, timer = null;
+  let sending = false; // yolda veya bekleyen istek var
+  const curRound = () => Math.floor(sNow() / st.round_ms);
+  function schedule(now) { clearTimeout(timer); timer = setTimeout(send, now ? 0 : 120); sending = true; busy = true; }
+  async function send() {
+    timer = null;
+    const seq = seqBase + (++seqN), r = curRound(), body = { round: r, seq, bets: { ...bets } };
+    lastSent = seq; inflight++;
+    let res = null, err = null;
+    try { res = await api('/roulette/set', { method: 'POST', body }); } catch (e) { err = e; }
+    inflight--;
+    if (seq === lastSent && alive()) { // yalnizca en son istegin cevabi ekrani esitler
+      if (err) { toast(err.message, true); if (!closing) try { applyState(await api('/roulette/state')); } catch (_) {} }
+      else if (!closing && !timer) { setOffset(res.now); bets = { ...res.bets }; drawBets(); setRascu(res.rascu); }
+    }
+    if (!inflight && !timer) { sending = false; busy = false; }
+    if (alive()) $('#rl-undo').disabled = !open || !stack.length;
+  }
   function bet(k) {
     if (!open) return toast('Bahisler kapandı, yeni turu bekleyin', true);
     if (shownRascu < chip) return toast('Yetersiz RASCU', true);
     bets[k] = (bets[k] || 0) + chip; stack.push([k, chip]); drawBets(); setRascu(shownRascu - chip);
     if (navigator.vibrate) try { navigator.vibrate(10); } catch (_) {}
-    queue.push(['bet', k, chip]); pump();
+    schedule();
   }
-  // Geri al: son fis ANINDA kalkar; sunucuya sirayla bildirilir.
+  // Geri al: son fis ANINDA kalkar.
   function undo() {
     if (!open || !stack.length) return;
     const [k, v] = stack.pop();
     bets[k] -= v; if (bets[k] <= 0) delete bets[k];
     drawBets(); setRascu(shownRascu + v); $('#rl-undo').disabled = !stack.length;
-    queue.push(['undo']); pump();
-  }
-  async function pump() {
-    if (sending) return; sending = true; busy = true;
-    let lastState = null;
-    while (queue.length) {
-      const [type, k, v] = queue[0];
-      try { lastState = type === 'undo' ? await api('/roulette/undo', { method: 'POST' }) : await api('/roulette/bet', { method: 'POST', body: { key: k, stake: v } }); }
-      catch (e) { toast(e.message, true); lastState = null; }
-      queue.shift();
-    }
-    try { if (!lastState) lastState = await api('/roulette/state'); if (alive() && !closing) applyState(lastState); } catch (_) {}
-    sending = false; busy = false;
-    if (alive()) $('#rl-undo').disabled = !open || !stack.length;
+    schedule();
   }
   $('#rl-undo').addEventListener('click', undo);
 
@@ -1334,10 +1343,11 @@ async function renderRulet(el) {
       if (!late) startRoll();
       if (stakeTot()) scrollTo({ top: 0, behavior: reduce ? 'auto' : 'smooth' }); else if (scrollY < 400) scrollTo({ top: 0, behavior: 'smooth' });
       $('#rl-res').textContent = 'Dönüyor…';
-      for (let i = 0; i < 30 && sending; i++) await wait(100); // gonderilmekte olan fisler
+      if (timer) { clearTimeout(timer); send(); } // bekleyen dokunuslari hemen gonder
+      for (let i = 0; i < 40 && sending; i++) await wait(100); // yoldaki istekler
       // Sonucu al: hata/gecikmede tekrar dene (top bu sirada donmeye devam eder).
       let s = null;
-      for (let i = 0; i < 12 && alive(); i++) {
+      for (let i = 0; i < 20 && alive(); i++) {
         try { s = await api('/roulette/state'); } catch (_) { s = null; }
         if (s && s.spin && s.spin.round === r) break;
         s = null; await wait(700);
@@ -1363,7 +1373,7 @@ async function renderRulet(el) {
     if (closing) { pendingOpen = true; return; } // donus bitmeden topu silme
     roll = null; spin = null; ballPhi = null; $$('#rl-board .rl-c.hit').forEach((x) => x.classList.remove('hit'));
     $('#rl-res').textContent = 'Bahisler açık';
-    try { const s = await api('/roulette/state'); if (alive()) applyState(s); } catch (_) {}
+    try { const s = await api('/roulette/state'); if (alive() && !sending) applyState(s); } catch (_) {}
   }
   // Diger oyuncularin bahislerini canli gormek icin akisi birkac saniyede bir yenile.
   (async function feedLoop() {
