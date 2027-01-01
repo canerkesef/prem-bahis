@@ -282,6 +282,7 @@ async function boot() {
   updateBalance(ME.balance, ME.pending);
   buildNav();
   render('bulten');
+  updateSecretBanner();
   // Ucretsiz-guvenli otomatik sonuclandirma: bitmis maclar varsa arka planda tetikle.
   api('/auto-settle', { method: 'POST' })
     .then((r) => {
@@ -307,14 +308,52 @@ function updateBalance(b, p) {
 }
 
 async function refreshMe() {
-  const { user } = await api('/me');
+  const { user, config } = await api('/me');
+  if (config) { CONFIG = config; updateSecretBanner(); }
   if (user) updateBalance(user.balance, user.pending);
+}
+// Ust bardaki bakiye: her sayfa gecisinde, 30 sn'de bir ve uygulamaya geri donuldugunde tazelenir
+// (siralama sayfasi her acilista taze veri cektigi icin ust bar geride kaliyordu).
+setInterval(() => { if (typeof ME !== 'undefined' && ME && !document.hidden) refreshMe().catch(() => {}); }, 30000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden && typeof ME !== 'undefined' && ME) refreshMe().catch(() => {}); });
+
+// Son 10 mac (gizli kupon) donemi bilgilendirmesi: her sayfanin ustunde serit + donem basinda bir kez aciklama penceresi.
+function updateSecretBanner() {
+  let b = document.getElementById('secret-banner');
+  const view = document.getElementById('view');
+  if (!CONFIG.secret_mode) { if (b) b.remove(); return; }
+  if (!b && view) {
+    b = document.createElement('div'); b.id = 'secret-banner'; b.className = 'secret-banner';
+    view.insertAdjacentElement('beforebegin', b);
+    b.addEventListener('click', showSecretInfo);
+  }
+  if (b) b.innerHTML = `🔒 <b>Son ${CONFIG.secret_last || 10} maç dönemi:</b> diğer oyuncuların kupon içerikleri ve tutarları gizli. <u>Ayrıntılar</u>`;
+  let seen = false; try { seen = localStorage.getItem('secret-info-' + CONFIG.season_no) === '1'; } catch (_) {}
+  if (!seen) showSecretInfo();
+}
+function showSecretInfo() {
+  if (document.getElementById('secret-modal')) return;
+  const n = CONFIG.secret_last || 10;
+  const m = document.createElement('div'); m.id = 'secret-modal'; m.className = 'secret-modal';
+  m.innerHTML = `<div class="secret-box">
+    <h3>🔒 Son ${n} maç dönemi başladı</h3>
+    <p>Turnuvanın bitimine ${n} maç kaldı. Kupon kopyalamayı önlemek için sezon sonuna kadar şu kurallar geçerli (admin dahil):</p>
+    <ul>
+      <li>Başka oyuncuların <b>bekleyen kuponlarında</b> yalnızca <b>hangi maça kupon yaptığı</b> görünür; ne oynadığı, oranı ve ne kadar yatırdığı gizlidir.</li>
+      <li><b>Sıralamadaki bakiyeler</b>, henüz başlamamış maçlara yatırılan tutarlar düşülmeden gösterilir. Böylece kimin ne kadar yatırdığı sıralamadan da anlaşılmaz.</li>
+      <li>Maç başlayınca gerçek bakiyeler, maç sonuçlanınca kuponlar tamamen görünür.</li>
+      <li>Kendi kuponlarını ve gerçek bakiyeni her zaman görürsün.</li>
+    </ul>
+    <button class="btn" id="secret-ok">Anladım</button></div>`;
+  document.body.appendChild(m);
+  m.querySelector('#secret-ok').addEventListener('click', () => { try { localStorage.setItem('secret-info-' + CONFIG.season_no, '1'); } catch (_) {} m.remove(); });
 }
 
 // ---------- Render ----------
 let CURRENT_VIEW = 'bulten';
 async function render(view) {
   CURRENT_VIEW = view;
+  refreshMe().catch(() => {}); // ust bardaki bakiye + donem bilgisi hep guncel
   if (view !== 'bulten') stopLivePolling(); // baska sekmeye gecince canli yoklamayi durdur
   setActiveNav(view);
   const el = $('#view');
@@ -745,7 +784,7 @@ function rulesCard() {
       `Eksi bakiyeye düşülemez; kupon için yeterli bakiye şartı aranır.`,
       `Bakiyesi <b>${min} ASCU</b>'nun altına düşen ve bekleyen kuponu olmayan oyuncunun hesabı <b>"Kaybetti"</b> olarak güncellenir. Bu rozet, bakiyesi sonradan düzelse bile lig sıfırlanana kadar kalır.`,
       `Kupon oynandıktan sonra iptal veya değişiklik yapılamaz.`,
-      `Turnuva bitimine son <b>${CONFIG.secret_last || 10} maç</b> kala (admin dahil) başka oyuncuların bekleyen kuponlarında yalnızca hangi maça kupon yapıldığı görünür; ne oynandığı ve ne kadar yatırıldığı gizlidir (kupon kopyalamayı önlemek için). Maç sonuçlanınca kupon tamamen görünür.`,
+      `Turnuva bitimine son <b>${CONFIG.secret_last || 10} maç</b> kala (admin dahil) başka oyuncuların bekleyen kuponlarında yalnızca hangi maça kupon yapıldığı görünür; ne oynandığı ve ne kadar yatırıldığı gizlidir (kupon kopyalamayı önlemek için). Sıralamadaki bakiyeler bu dönemde, başlamamış maçlara yatırılan tutarlar düşülmeden gösterilir. Maç sonuçlanınca kupon tamamen görünür.`,
     ]],
     ['Maç Sonucu Kuralları', [
       `Maç belirlenen süre içinde oynanmaz/ertelenirse o maça yapılan bahisler iade edilir.`,
@@ -1502,7 +1541,7 @@ async function renderKullanicilar(el) {
   const rest = users.slice(1).map((u, i) => playerRow(u, i + 2, leadBal)).join('');
   el.innerHTML =
     championsHtml(sz.seasons) +
-    (CONFIG.secret_mode ? `<div class="disclaimer">🔒 Turnuvanın son ${CONFIG.secret_last || 10} maçı: başka oyuncuların bekleyen kuponlarında yalnızca hangi maça kupon yapıldığı görünür, içerik ve tutar gizli.</div>` : '') +
+    (CONFIG.secret_mode ? `<div class="disclaimer">🔒 Turnuvanın son ${CONFIG.secret_last || 10} maçı: başka oyuncuların bekleyen kuponlarında yalnızca hangi maça kupon yapıldığı görünür, içerik ve tutar gizli. Sıralamadaki bakiyeler, başlamamış maçlara yatırılan tutarlar düşülmeden gösterilir; maç başlayınca güncellenir.</div>` : '') +
     `<div class="section-title">🏆 ${CONFIG.season_no}. Sezon Şampiyonluk Yarışı <small>${seasonEndTxt()} günü bakiyesi en yüksek olan kazanır</small></div>` +
     statLegend() +
     championCard(users[0], leaderDays) +
@@ -1533,7 +1572,7 @@ async function renderUserDetail(uid) {
           <span style="font-weight:800;color:${pos ? 'var(--accent)' : 'var(--danger)'};white-space:nowrap">${pos ? '+' : '−'}${fmtTL(Math.abs(Number(r.delta)))}</span>
           <span style="font-size:12px;color:var(--muted);white-space:nowrap">→ ${fmtTL(Number(r.new))}</span>
         </div>`;
-      }).join('') : '<div style="padding:14px;color:var(--muted);font-size:13px">Henüz kayıt yok. Bu kayıt yeni eklendi; bundan sonraki her bakiye değişimi burada görünecek.</div>'}
+      }).join('') : detail.balance_masked ? '<div style="padding:14px;color:var(--muted);font-size:13px">🔒 Son 10 maç döneminde başka oyuncuların bakiye hareketleri gösterilmez.</div>' : '<div style="padding:14px;color:var(--muted);font-size:13px">Henüz kayıt yok. Bu kayıt yeni eklendi; bundan sonraki her bakiye değişimi burada görünecek.</div>'}
     </div>` : '';
 
   const adminHtml = ME.is_admin ? `
@@ -1542,7 +1581,7 @@ async function renderUserDetail(uid) {
       <div class="bet-field" style="margin-bottom:12px">
         <label>Bakiye düzenle (ASCU)</label>
         <div style="display:flex;gap:8px">
-          <input id="adm-balance" type="number" min="0" step="1" value="${Number(user.balance)}" style="flex:1;background:var(--bg);border:1px solid var(--line);color:var(--text);padding:11px;border-radius:8px;font-size:15px" />
+          <input id="adm-balance" type="number" min="0" step="1" value="${detail.balance_masked ? '' : Number(user.balance)}" placeholder="${detail.balance_masked ? 'Gizli dönem: yeni bakiyeyi yazın' : ''}" style="flex:1;background:var(--bg);border:1px solid var(--line);color:var(--text);padding:11px;border-radius:8px;font-size:15px" />
           <button class="btn-sm btn-ok" id="adm-balance-save">Kaydet</button>
         </div>
       </div>
@@ -1575,6 +1614,7 @@ async function renderUserDetail(uid) {
 
   if (ME.is_admin) {
     $('#adm-balance-save').addEventListener('click', async () => {
+      if (String($('#adm-balance').value).trim() === '') return toast('Yeni bakiyeyi yazın', true);
       const balance = Number($('#adm-balance').value);
       if (!Number.isFinite(balance) || balance < 0) return toast('Geçerli bir bakiye girin', true);
       try {
