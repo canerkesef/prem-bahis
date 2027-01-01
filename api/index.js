@@ -130,11 +130,26 @@ app.post('/api/logout', (req, res) => {
   res.json({ ok: true });
 });
 
+// GIZLI KUPON DONEMI: turnuva bitimine son 10 mac kala oyuncular birbirlerinin BEKLEYEN kuponlarini goremez
+// (kupon kopyalamayi onlemek icin). Kosul: sezon bitisine en fazla 14 gun kala VE bitisten once oynanacak,
+// henuz baslamamis mac sayisi 1-10 arasi. (14 gun sarti, fikstur henuz tam yuklenmemisken yanlis acilmasini onler.)
+const SECRET_LAST_MATCHES = 10;
+async function secretMode() {
+  try {
+    const season = await getSeason();
+    const end = new Date(season.end).getTime(), now = Date.now();
+    if (now >= end || end - now > 14 * 86400000) return { on: false, remaining: null };
+    const [r] = await sql`SELECT COUNT(*)::int AS n FROM matches WHERE status='open' AND commence_time > now() AND commence_time <= ${new Date(end)}`;
+    return { on: r.n > 0 && r.n <= SECRET_LAST_MATCHES, remaining: r.n };
+  } catch (_) { return { on: false, remaining: null }; }
+}
+
 app.get('/api/me', async (req, res) => {
   try {
     const u = await currentUser(req);
     const season = await getSeason();
-    const config = { min_stake: MIN_STAKE, tournament_end: season.end, season_no: season.no, start_balance: START_BALANCE, no_bet_penalty: Number(process.env.NO_BET_PENALTY || 100) };
+    const sm = await secretMode();
+    const config = { secret_mode: sm.on, secret_last: SECRET_LAST_MATCHES, min_stake: MIN_STAKE, tournament_end: season.end, season_no: season.no, start_balance: START_BALANCE, no_bet_penalty: Number(process.env.NO_BET_PENALTY || 100) };
     if (!u) return res.json({ user: null, config });
     const [pend] = await sql`SELECT COALESCE(SUM(stake),0) AS p FROM coupons WHERE user_id=${u.id} AND status='pending'`;
     res.json({ user: { id: Number(u.id), username: u.username, is_admin: !!u.is_admin, status: u.status, balance: Number(u.balance), pending: Number(pend.p), eliminated: !!u.eliminated }, config });
@@ -593,6 +608,8 @@ app.get('/api/users', requireAuth, async (req, res) => {
     const playedMap = {};
     for (const p of played) playedMap[Number(p.user_id)] = p.n;
 
+    // Gizli kupon doneminde baskalarinin "kuponda" tutari gosterilmez.
+    const smOn = (await secretMode()).on;
     // Sampiyonluk sayisi (gecmis sezonlar).
     const titleMap = {};
     try { for (const t of await sql`SELECT champion_id, COUNT(*)::int AS n FROM seasons WHERE champion_id IS NOT NULL GROUP BY champion_id`) titleMap[Number(t.champion_id)] = t.n; } catch (_) {}
@@ -607,7 +624,7 @@ app.get('/api/users', requireAuth, async (req, res) => {
       return {
         id, username: u.username, is_admin: !!u.is_admin, is_bot: !!u.is_bot,
         balance: Number(u.balance), eliminated: !!u.eliminated, lost_badge: !!(u.lost_badge || u.eliminated),
-        pending_stake: Number(u.pending) || 0,
+        pending_stake: smOn && id !== req.user.id ? null : (Number(u.pending) || 0),
         won: Number(s.won || 0), lost: Number(s.lost || 0), pending: Number(s.pending || 0),
         won_odds: Math.round(Number(s.won_odds || 0) * 100) / 100,
         missed: Math.max(totalSettled - (playedMap[id] || 0), 0),
@@ -628,7 +645,7 @@ app.get('/api/users/:id', requireAuth, async (req, res) => {
     const rows = await sql`SELECT id, username, is_admin, is_bot, balance, eliminated, lost_badge, created_at FROM users WHERE id=${Number(req.params.id)} AND status='approved'`;
     const u = rows[0];
     if (!u) return res.status(404).json({ error: 'Kullanici bulunamadi.' });
-    const coupons = (await sql`SELECT * FROM coupons WHERE user_id=${Number(u.id)} ORDER BY commence_time DESC, created_at DESC`).map(couponOut);
+    let coupons = (await sql`SELECT * FROM coupons WHERE user_id=${Number(u.id)} ORDER BY commence_time DESC, created_at DESC`).map(couponOut);
     const stats = coupons.reduce(
       (a, c) => {
         a.total++;
@@ -640,6 +657,21 @@ app.get('/api/users/:id', requireAuth, async (req, res) => {
       { total: 0, won: 0, lost: 0, pending: 0 }
     );
     const pending = coupons.filter((c) => c.status === 'pending').reduce((s, c) => s + (Number(c.stake) || 0), 0);
+    // Gizli kupon donemi: baskasinin bekleyen kuponlarinda yalnizca HANGI MACA kupon yaptigi gorunur;
+    // pazar/secim/oran/tutar/olasi kazanc gonderilmez. Admin de oyuncu oldugu icin dahil
+    // (admin kuponu yine iptal edebilir: kupon id'si gonderilir, icerigi gonderilmez).
+    let hiddenPending = 0, pendingOut = pending;
+    if (Number(u.id) !== req.user.id && (await secretMode()).on) {
+      const nowMs = Date.now();
+      coupons = coupons.map((c) => {
+        // Bekleyen kuponlar + maci henuz baslamamis iptal kuponlari gizlenir.
+        const notStarted = new Date(c.commence_time).getTime() > nowMs;
+        if (!(c.status === 'pending' || (c.status === 'void' && notStarted))) return c;
+        hiddenPending++;
+        return { id: c.id, match_id: c.match_id, home_team: c.home_team, away_team: c.away_team, commence_time: c.commence_time, status: c.status, hidden: true };
+      });
+      pendingOut = null; // toplam kupondaki tutar da gizli
+    }
     // Bakiye hareket kaydi (son 50) — varsa. Tablo yoksa bos don (eski DB).
     let balanceLog = [];
     try {
@@ -652,7 +684,7 @@ app.get('/api/users/:id', requireAuth, async (req, res) => {
     } catch (_) { balanceLog = []; }
     let titles = 0;
     try { const [t] = await sql`SELECT COUNT(*)::int AS n FROM seasons WHERE champion_id=${Number(u.id)}`; titles = t.n; } catch (_) {}
-    res.json({ user: { id: Number(u.id), username: u.username, is_admin: !!u.is_admin, is_bot: !!u.is_bot, balance: Number(u.balance), pending, titles, eliminated: !!u.eliminated, lost_badge: !!(u.lost_badge || u.eliminated), created_at: u.created_at }, coupons, stats, balanceLog });
+    res.json({ user: { id: Number(u.id), username: u.username, is_admin: !!u.is_admin, is_bot: !!u.is_bot, balance: Number(u.balance), pending: pendingOut, titles, eliminated: !!u.eliminated, lost_badge: !!(u.lost_badge || u.eliminated), created_at: u.created_at }, coupons, stats, balanceLog, hidden_pending: hiddenPending });
   } catch (e) {
     res.status(500).json({ error: String(e.message || e) });
   }
@@ -703,7 +735,9 @@ app.post('/api/admin/coupons/:id/cancel', requireAdmin, async (req, res) => {
     });
     await sql`UPDATE users SET eliminated=false WHERE id=${c.user_id} AND balance >= ${MIN_STAKE}`;
     const b = await sql`SELECT balance FROM users WHERE id=${c.user_id}`;
-    res.json({ ok: true, refunded: Number(c.stake), balance: Number(b[0].balance) });
+    // Gizli kupon doneminde baskasinin kuponunu iptal eden admin iade tutarini gormez.
+    const hideAmt = Number(c.user_id) !== req.user.id && (await secretMode()).on;
+    res.json({ ok: true, refunded: hideAmt ? null : Number(c.stake), balance: hideAmt ? null : Number(b[0].balance) });
   } catch (e) { res.status(500).json({ error: String(e.message || e) }); }
 });
 

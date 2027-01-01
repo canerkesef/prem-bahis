@@ -1481,6 +1481,7 @@ function rulesCard() {
       `Eksi bakiyeye düşülemez; kupon için yeterli bakiye şartı aranır.`,
       `Bakiyesi <b>${min} ASCU</b>'nun altına düşen ve bekleyen kuponu olmayan oyuncunun hesabı <b>"Kaybetti"</b> olarak güncellenir. Bu rozet, bakiyesi sonradan düzelse bile lig sıfırlanana kadar kalır.`,
       `Kupon oynandıktan sonra iptal veya değişiklik yapılamaz.`,
+      `Turnuva bitimine son <b>${CONFIG.secret_last || 10} maç</b> kala (admin dahil) başka oyuncuların bekleyen kuponlarında yalnızca hangi maça kupon yapıldığı görünür; ne oynandığı ve ne kadar yatırıldığı gizlidir (kupon kopyalamayı önlemek için). Maç sonuçlanınca kupon tamamen görünür.`,
     ]],
     ['Maç Sonucu Kuralları', [
       `Maç belirlenen süre içinde oynanmaz/ertelenirse o maça yapılan bahisler iade edilir.`,
@@ -2104,6 +2105,20 @@ async function renderAnaliz(el) {
 
 
 function couponCard(c) {
+  // Gizli kupon donemi: baskasinin bekleyen kuponu -> yalnizca mac; icerik gizli (admin iptal edebilir).
+  if (c.hidden) {
+    return `<div class="coupon ${c.status}">
+    <div class="coupon-top">
+      <div>
+        <div class="coupon-teams">${c.home_team} vs ${c.away_team}</div>
+        <div class="coupon-pick">🔒 Bu maça kupon yaptı · içerik gizli</div>
+      </div>
+      <span class="status-badge ${c.status}">${STATUS_LABELS[c.status]}</span>
+    </div>
+    <div class="coupon-meta"><span>${new Date(c.commence_time).toLocaleString('tr-TR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}</span></div>
+    ${ME.is_admin && c.status === 'pending' ? `<button class="btn-sm btn-no coupon-cancel" data-cid="${c.id}" style="margin-top:8px">✕ Kuponu İptal Et (iade)</button>` : ''}
+  </div>`;
+  }
   const st = c.status;
   const score = c.status !== 'pending' && c.home_score != null ? ` · Skor: ${c.home_score}-${c.away_score}` : '';
   return `<div class="coupon ${st}">
@@ -2132,7 +2147,7 @@ function wireCouponCancels(el, onDone) {
     b.disabled = true;
     try {
       const r = await api(`/admin/coupons/${b.dataset.cid}/cancel`, { method: 'POST' });
-      toast(`Kupon iptal edildi, ${fmtTL(r.refunded)} iade edildi ✅`);
+      toast(r.refunded == null ? 'Kupon iptal edildi, tutar oyuncuya iade edildi ✅' : `Kupon iptal edildi, ${fmtTL(r.refunded)} iade edildi ✅`);
       if (typeof onDone === 'function') onDone();
     } catch (e) { toast(e.message, true); b.disabled = false; }
   }));
@@ -2223,6 +2238,7 @@ async function renderKullanicilar(el) {
   const rest = users.slice(1).map((u, i) => playerRow(u, i + 2, leadBal)).join('');
   el.innerHTML =
     championsHtml(sz.seasons) +
+    (CONFIG.secret_mode ? `<div class="disclaimer">🔒 Turnuvanın son ${CONFIG.secret_last || 10} maçı: başka oyuncuların bekleyen kuponlarında yalnızca hangi maça kupon yapıldığı görünür, içerik ve tutar gizli.</div>` : '') +
     `<div class="section-title">🏆 ${CONFIG.season_no}. Sezon Şampiyonluk Yarışı <small>${seasonEndTxt()} günü bakiyesi en yüksek olan kazanır</small></div>` +
     statLegend() +
     championCard(users[0], leaderDays) +
@@ -2235,8 +2251,10 @@ async function renderUserDetail(uid) {
   el.innerHTML = '<div class="spinner">Yükleniyor…</div>';
   const [detail, gRes] = await Promise.all([api('/users/' + uid), api('/gameweeks').catch(() => null)]);
   const { user, coupons, stats } = detail;
-  const couponsHtml = coupons.length ? coupons.map(couponCard).join('') : '<div class="empty">Bu oyuncu henüz kupon yapmamış.</div>';
-  const analizHtml = coupons.length ? `<div class="section-title">Analiz <small>${user.username}</small></div>` + analysisCards(coupons, gRes) : '';
+  const hiddenHtml = detail.hidden_pending ? `<div class="disclaimer">🔒 Turnuvanın son ${CONFIG.secret_last || 10} maçı: bekleyen kuponlarda yalnızca hangi maça kupon yapıldığı görünür; ne oynandığı ve ne kadar yatırıldığı maç sonuçlanınca görünür.</div>` : '';
+  const couponsHtml = hiddenHtml + (coupons.length ? coupons.map(couponCard).join('') : '<div class="empty">Bu oyuncu henüz kupon yapmamış.</div>');
+  const visibleCoupons = coupons.filter((c) => !c.hidden);
+  const analizHtml = visibleCoupons.length ? `<div class="section-title">Analiz <small>${user.username}</small></div>` + analysisCards(visibleCoupons, gRes) : '';
 
   // Bakiye hareket kaydı (admin görür) — her bakiye değişimi: ne zaman, delta, yeni bakiye.
   const bl = Array.isArray(detail.balanceLog) ? detail.balanceLog : [];
