@@ -569,7 +569,7 @@ async function renderRulet(el) {
     if (alive()) $('#rl-undo').disabled = !open || !stack.length;
   }
   function bet(k) {
-    if (!open) return toast('Bahisler kapandı, yeni turu bekleyin', true);
+    if (!open) return toast(closing || pendingOpen ? 'Önceki turun sonucu bekleniyor' : 'Bahisler kapandı, yeni turu bekleyin', true);
     if (shownRascu < chip) return toast('Yetersiz RASCU', true);
     bets[k] = (bets[k] || 0) + chip; stack.push([k, chip]); drawBets(); setRascu(shownRascu - chip);
     if (navigator.vibrate) try { navigator.vibrate(10); } catch (_) {}
@@ -598,7 +598,7 @@ async function renderRulet(el) {
   const mm = () => {}, mu = () => {};
 
   // ---- tur dongusu (sunucu saatine gore) ----
-  let open = null, round = null, closing = false;
+  let open = null, round = null, closing = false, handled = null;
   const wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
   let pendingOpen = false;
   async function onClose(r) {
@@ -615,20 +615,22 @@ async function renderRulet(el) {
       // Sonucu al: hata/gecikmede tekrar dene (top bu sirada donmeye devam eder). Yeni tur baslayinca
       // beklemeyi birak: onceden sonuc hic gelmezse top yeni turda da donup duruyordu.
       let s = null, n = null;
-      const giveUp = (r + 1) * st.round_ms - 1000;
-      while (alive() && sNow() < giveUp) {
+      // Sonuc gelene kadar bu oyuncuya yeni tur ACILMAZ (bahis masasi kilitli kalir).
+      const t0 = Date.now();
+      while (alive()) {
         try { s = await api('/roulette/state'); } catch (_) { s = null; }
         if (s && s.spin && s.spin.round >= r) {
           if (s.spin.round === r) n = s.spin.n;
-          else { const x = (s.recent || []).find((q) => q.round === r); if (x) n = x.n; }
+          else { const x = (s.recent || []).find((q) => q.round === r); if (x) n = x.n; else break; } // cok eski tur
           if (n !== null) break;
         }
-        await wait(700);
+        if (Date.now() - t0 > 15000) $('#rl-res').textContent = 'Bağlantı yavaş, sonuç bekleniyor…';
+        await wait(Date.now() - t0 > 20000 ? 2000 : 700);
       }
       if (!alive()) return;
       if (n === null) { // sonuc alinamadi: topu kaldir, sonraki tur normal baslasin
         roll = null; spin = null; ballPhi = null;
-        $('#rl-res').textContent = 'Bağlantı zayıf, sonuç gösterilemedi. Bahislerin kayıtlı, sonucu hesabına yansır.';
+        $('#rl-res').textContent = 'Sonuç gösterilemedi. Bahislerin kayıtlı, sonucu hesabına yansıdı.';
         return;
       }
       if (!sending) applyState(s, true); else { st = s; } drawLists();
@@ -644,7 +646,7 @@ async function renderRulet(el) {
     } catch (e) { console.error('[rulet]', e); }
     finally {
       closing = false; spinRound = null;
-      if (pendingOpen) { pendingOpen = false; setTimeout(onOpen, 2500); } // sonucu biraz goster, sonra yeni tur
+      if (pendingOpen) setTimeout(() => { pendingOpen = false; onOpen(); }, 2500); // sonucu biraz goster, sonra yeni tur
     }
   }
   async function onOpen() {
@@ -668,7 +670,11 @@ async function renderRulet(el) {
   function tick() {
     if (!alive()) return;
     const t = sNow(), r = Math.floor(t / st.round_ms), inR = t - r * st.round_ms, isOpen = inR < st.bet_ms;
-    if (isOpen) {
+    const hold = isOpen && (closing || pendingOpen); // onceki turun sonucu henuz gosterilmedi
+    if (hold) {
+      put(cdEl, 'className', 'rl-cd closed'); put(cdN, 'textContent', '…');
+      put(cdT, 'textContent', 'Önceki turun sonucu bekleniyor'); put(cdB, 'w', '0%');
+    } else if (isOpen) {
       const left = Math.ceil((st.bet_ms - inR) / 1000);
       put(cdN, 'textContent', String(left)); put(cdB, 'w', (Math.round((st.bet_ms - inR) / st.bet_ms * 400) / 4) + '%');
       put(cdEl, 'className', 'rl-cd' + (left <= 3 ? ' last' : '')); put(cdT, 'textContent', left <= 3 ? 'Son bahisler!' : 'Bahisler açık');
@@ -677,10 +683,11 @@ async function renderRulet(el) {
       put(cdEl, 'className', 'rl-cd closed'); put(cdN, 'textContent', String(left));
       put(cdT, 'textContent', 'Bahisler kapandı · yeni tur ' + left + ' sn sonra'); put(cdB, 'w', '0%');
     }
-    if (tblEl._closed !== !isOpen) { tblEl._closed = !isOpen; tblEl.classList.toggle('closed', !isOpen); }
+    const canBet = isOpen && !hold;
+    if (tblEl._closed !== !canBet) { tblEl._closed = !canBet; tblEl.classList.toggle('closed', !canBet); }
     if (round !== null && r !== round && isOpen) onOpen();
-    if (!isOpen && (open !== false || round !== r) && !closing) onClose(r);
-    open = isOpen; round = r;
+    if (!isOpen && handled !== r && !closing) { handled = r; onClose(r); }
+    open = canBet; round = r;
     const ud = !open || !stack.length; if (undoEl.disabled !== ud) undoEl.disabled = ud;
     setTimeout(tick, 250);
   }
