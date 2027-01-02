@@ -442,7 +442,7 @@ async function renderRulet(el) {
       <div class="card rl-top">
         <div class="rl-bal"><span>Rulet bakiyen</span><b id="rl-rascu">${fmtR(st.rascu)}</b></div>
         <div class="rl-wheelbox" id="rl-svg" role="img" aria-label="Rulet çarkı"><svg viewBox="0 0 200 200" aria-hidden="true">${rlRimSvg()}</svg><img id="rl-rotor" class="rl-rotor" src="${rlRotorUrl()}" alt="" draggable="false"><i id="rl-ball" class="rl-ball"></i></div>
-        <div class="rl-res" id="rl-res">Çark dönüyor</div>
+        <div class="rl-res" id="rl-res">${(st.now % st.round_ms) < st.bet_ms ? 'Bahisler açık' : 'Çark dönüyor'}</div>
         <div class="rl-recent" id="rl-recent"></div>
       </div>
       <div class="card rl-table" id="rl-table">
@@ -611,17 +611,30 @@ async function renderRulet(el) {
       if (timer) { clearTimeout(timer); send(); } // bekleyen dokunuslari hemen gonder
       for (let i = 0; i < 40 && sending; i++) await wait(100); // yoldaki istekler
       // Sonucu al: hata/gecikmede tekrar dene (top bu sirada donmeye devam eder).
-      let s = null;
-      for (let i = 0; i < 20 && alive(); i++) {
+      const placed = { ...bets }; // bu turda masadaki bahisler (kapanista sunucuyla esitlendi)
+      // Sonucu al: hata/gecikmede tekrar dene (top bu sirada donmeye devam eder). Yeni tur baslayinca
+      // beklemeyi birak: onceden sonuc hic gelmezse top yeni turda da donup duruyordu.
+      let s = null, n = null;
+      const giveUp = (r + 1) * st.round_ms - 1000;
+      while (alive() && sNow() < giveUp) {
         try { s = await api('/roulette/state'); } catch (_) { s = null; }
-        if (s && s.spin && s.spin.round === r) break;
-        s = null; await wait(700);
+        if (s && s.spin && s.spin.round >= r) {
+          if (s.spin.round === r) n = s.spin.n;
+          else { const x = (s.recent || []).find((q) => q.round === r); if (x) n = x.n; }
+          if (n !== null) break;
+        }
+        await wait(700);
       }
       if (!alive()) return;
-      if (!s) { roll = null; ballPhi = null; $('#rl-res').textContent = 'Bağlantı zayıf, sonuç alınamadı. Bahislerin kayıtlı, sonraki turda hesabına yansır.'; return; }
-      applyState(s, true); drawLists();
-      const placed = { ...s.bets }, stk = Object.values(placed).reduce((a, b) => a + b, 0), n = s.spin.n;
-      await finish(n, late ? 0 : 3);
+      if (n === null) { // sonuc alinamadi: topu kaldir, sonraki tur normal baslasin
+        roll = null; spin = null; ballPhi = null;
+        $('#rl-res').textContent = 'Bağlantı zayıf, sonuç gösterilemedi. Bahislerin kayıtlı, sonucu hesabına yansır.';
+        return;
+      }
+      if (!sending) applyState(s, true); else { st = s; } drawLists();
+      const stk = Object.values(placed).reduce((a, b) => a + b, 0);
+      const lateNow = late || sNow() > r * st.round_ms + st.bet_ms + 9000; // cok gec geldiyse kisa animasyon
+      await finish(n, lateNow ? 0 : 3);
       if (!alive()) return;
       let back = 0; for (const [k, v] of Object.entries(placed)) back += rlPayout(k, v, n);
       $('#rl-res').innerHTML = `<span class="rl-n" style="background:${rlCol(n)}">${n}</span>${n === 0 ? 'Yeşil' : RL_REDS.has(n) ? 'Kırmızı' : 'Siyah'}` + (stk ? (back ? `<span class="rl-w">+${back.toLocaleString('tr-TR')} RASCU döndü (net ${back - stk >= 0 ? '+' : '−'}${Math.abs(back - stk).toLocaleString('tr-TR')})</span>` : `<span class="rl-l">Bu tur kazanamadın (−${stk.toLocaleString('tr-TR')})</span>`) : '');

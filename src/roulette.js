@@ -121,7 +121,7 @@ async function state(userId) {
   const board = await sql`SELECT id, username, rascu FROM users WHERE status='approved' AND COALESCE(is_bot,false)=false ORDER BY rascu DESC, id ASC LIMIT 10`;
   return {
     now, round: cur, round_start: roundStart(cur), round_ms: ROUND_MS, bet_ms: BET_MS, open,
-    spin: lastClosed === cur ? { round: cur, n: resultFor(cur) } : null,
+    spin: { round: lastClosed, n: resultFor(lastClosed) }, // son sonucu acilan tur (yeni tur baslasa da verilir)
     rascu: Number(u.rascu), chips: CHIPS, start: RASCU_START,
     bets: Object.fromEntries(mine.map((b) => [b.bet_key, Number(b.s)])),
     bet_list: order.map((b) => [b.bet_key, Number(b.stake)]),
